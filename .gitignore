@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+tmp/
+output/
+*.pdf
+PyBEM2D-master/

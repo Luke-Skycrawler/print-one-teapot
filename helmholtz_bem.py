@@ -3,6 +3,8 @@
 Time dependence is exp(-i omega t), G(x,y) = exp(ik|x-y|)/(4 pi |x-y|).
 Normals point out of the bounded body, for both interior and exterior problems.
 Warp assembles dense complex operators in float64; NumPy solves on the host.
+For SI acoustics use coordinates in m, k in rad/m, u as pressure in Pa,
+and q = dp/dn in Pa/m. See acoustics.AcousticParameters for conversions.
 """
 
 from dataclasses import dataclass
@@ -155,8 +157,14 @@ class TriangleMesh:
         self.normals = cross/twice_area[:, None]
 
     @classmethod
-    def from_obj(cls, path):
-        """Read triangular OBJ faces, including slash fields and negative indices."""
+    def from_obj(cls, path, scale_to_meters=1.0):
+        """Read triangular OBJ; multiply coordinates by meters per mesh unit.
+
+        OBJ has no intrinsic units. Default: coordinates already represent m.
+        For an OBJ authored in mm, pass scale_to_meters=0.001.
+        """
+        if not np.isfinite(scale_to_meters) or scale_to_meters <= 0:
+            raise ValueError("scale_to_meters must be finite and positive")
         vertices, faces = [], []
         for line in Path(path).read_text().splitlines():
             fields = line.split("#", 1)[0].split()
@@ -171,7 +179,7 @@ class TriangleMesh:
                 if 0 in ids:
                     raise ValueError("OBJ vertex indices cannot be zero")
                 faces.append([i-1 if i > 0 else len(vertices)+i for i in ids])
-        return cls(np.asarray(vertices), np.asarray(faces))
+        return cls(np.asarray(vertices)*scale_to_meters, np.asarray(faces))
 
     def refine(self, sphere_center=None, sphere_radius=None):
         """Split each face into four; optionally project new vertices onto a sphere."""

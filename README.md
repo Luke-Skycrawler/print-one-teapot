@@ -19,6 +19,7 @@ The existing `warp` conda environment already contains NumPy and Warp:
 ```powershell
 conda activate warp
 python helmholtz-3d.py
+python helmholtz-3d.py --frequency-hz 1000 --sound-speed 343 --density 1.204
 python helmholtz-3d.py --refinements 0 1 2 --output output/monopole.npz
 python helmholtz-3d.py --domain interior --bc dirichlet
 python helmholtz-3d.py --bc neumann --device cpu
@@ -28,10 +29,65 @@ Alternatively, prefix commands with `conda run -n warp`. The default device is
 Warp's preferred device; use `--device cpu` or `--device cuda:0` to select one.
 To install in another environment: `python -m pip install -r requirements.txt`.
 
-The supplied `assets/sphere.obj` has 180 triangles and radius approximately 0.1
-in mesh units. The default `--k 10` therefore gives `ka=1`. Sphere projection
+The supplied `assets/sphere.obj` has 180 triangles and radius approximately 0.1 m
+(20 cm diameter), with the default interpretation of one OBJ unit as one meter.
+The default frequency of 500 Hz and sound speed of 343 m/s give a wavelength of
+0.686 m, wavenumber of 9.15916 rad/m, and `ka=0.915916`. Sphere projection
 during refinement produces 720 and 2,880 triangles. The CLI is a sphere
 benchmark; the Python solver accepts other closed triangular surfaces.
+
+## SI acoustic parameters
+
+All CLI geometry and field coordinates are converted to meters before assembly.
+OBJ files do not declare units: `--mesh-scale` specifies **meters per OBJ unit**.
+Use `--mesh-scale 0.001` for geometry authored in mm, or `0.01` for cm. The
+provided sphere is interpreted as meters by default; scaling it by `0.001`
+would make its radius 0.1 mm. Scaling changes its physical size, so at fixed
+frequency it also changes `ka`.
+
+The medium is homogeneous, lossless, and stationary. Defaults approximate dry
+air at 20 degrees Celsius and atmospheric pressure: sound speed `343 m/s` and
+density `1.204 kg/m^3`. Sound speed varies with medium and temperature; see
+[NASA's speed-of-sound discussion](https://www.grc.nasa.gov/www/k-12/BGP/sound.html).
+Supply `--sound-speed` and `--density` to represent another medium or condition.
+There is no automatic temperature or humidity model.
+
+The conversion is `omega = 2*pi*frequency_hz`, `k = omega/sound_speed`, and
+`wavelength = sound_speed/frequency_hz`. `--frequency-hz` (alias `--frequency`)
+and `--k` are mutually exclusive. `--k` is now explicitly in rad/m; for example,
+`--k 10` reproduces the original `ka=1` benchmark at approximately 545.90 Hz in
+the default air. Density does not enter the homogeneous pressure Helmholtz
+equation; it enters the pressure-to-velocity conversion.
+
+The solved field `u` represents complex acoustic **pressure in Pa** and `q`
+represents its outward normal derivative **in Pa/m**, not velocity. With the
+`exp(-i*omega*t)` convention, linearized momentum gives
+
+\[
+v_n=\frac{q}{i\omega\rho_0},\qquad q=i\omega\rho_0v_n.
+\]
+
+`AcousticParameters.normal_velocity(q)` performs this conversion. Normals for
+the velocity also point out of the bounded body. At zero frequency the static
+pressure problem remains available for the exterior, but harmonic velocity
+conversion is undefined and velocity arrays are omitted from exports.
+
+`--pressure-pa 1` sets a **peak phasor amplitude**, not RMS. The exterior exact
+benchmark is normalized as
+
+\[
+p(r)=P_0\frac{a}{r}e^{ik(r-a)},
+\]
+
+so the ideal sphere has uniform pressure `P0=1 Pa` at its radius `a`. The
+interior plane wave has peak amplitude `P0`. Actual flat-panel centroids and
+normals are still used for boundary sampling. These are prescribed analytical
+fields; their amplitude is not inferred from a physical loudspeaker model.
+
+Reports contain frequency, sound speed, density, wavelength, radius, mesh scale,
+pressure amplitude, and unit labels. The `.npz` boundary and field pressures
+are in Pa, gradients in Pa/m, and coordinates in m; it additionally includes
+`normal_velocity_m_s` and `exact_normal_velocity_m_s` at positive frequency.
 
 ## Conventions and equations
 
@@ -166,12 +222,19 @@ not an independent validation.
 ```python
 import numpy as np
 from helmholtz_bem import TriangleMesh, HelmholtzBEM, outgoing_point_source
+from acoustics import AcousticParameters
 
-mesh = TriangleMesh.from_obj("assets/sphere.obj")
-bem = HelmholtzBEM(mesh, k=10, domain="exterior", device="cuda:0")
-u_exact, q_exact = outgoing_point_source(mesh.centroids, 10, normals=mesh.normals)
+air = AcousticParameters(frequency_hz=500, sound_speed_m_s=343, density_kg_m3=1.204)
+mesh = TriangleMesh.from_obj("assets/sphere.obj", scale_to_meters=1.0)
+k = air.wavenumber_rad_m
+bem = HelmholtzBEM(mesh, k=k, domain="exterior", device="cuda:0")
+u_exact, q_exact = outgoing_point_source(mesh.centroids, k, normals=mesh.normals)
+# Source strength [Pa*m] giving 1 Pa at radius 0.1 m.
+strength = 0.1*np.exp(-1j*k*0.1)
+u_exact, q_exact = strength*u_exact, strength*q_exact
 solution = bem.solve_dirichlet(u_exact)
 field = solution.evaluate(np.array([[0.2, 0, 0], [0, 0.3, 0]]))
+normal_velocity = air.normal_velocity(solution.q)  # m/s
 print(solution.q, solution.relative_residual, field)
 # Alternatively: solution = bem.solve_neumann(q_exact)
 ```
@@ -188,11 +251,13 @@ python -m pip install -r requirements-test.txt
 python -m unittest discover -s tests -v
 ```
 
-The eight tests cover independent SciPy adaptive 2D reference integrals for
+The numerical tests cover independent SciPy adaptive 2D reference integrals for
 self panels (`k=0`, `1e-8`, `10`, `200`), the double-layer derivative sign,
 triangle-rule moments, the closed-surface Laplace identity, all four
 interior/exterior Dirichlet/Neumann combinations, monopole mesh convergence,
 CPU/CUDA agreement, and mesh validation. SciPy is only a test dependency.
+Additional SI checks cover frequency conversion, the pressure-gradient/velocity
+phase convention, mesh scaling, and CLI exports.
 
 - Dense assembly/storage scales as `O(N^2)` and the host solve as `O(N^3)`.
   This implementation is intended for small meshes.

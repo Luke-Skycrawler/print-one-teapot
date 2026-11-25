@@ -4,3 +4,8 @@ tmp/
 output/
 *.pdf
 PyBEM2D-master/
+assets/
+models/
+
+t.md
+.venv/

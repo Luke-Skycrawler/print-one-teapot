@@ -1,8 +1,7 @@
 """Constant-triangle collocation BEM for (Laplacian + k**2) u = 0.
 
-Time dependence is exp(-i omega t), G(x,y) = exp(ik|x-y|)/(4 pi |x-y|).
-Normals point out of the bounded body, for both interior and exterior problems.
-Warp assembles dense complex operators in float64; NumPy solves on the host.
+time dependence is exp(-i omega t), G(x,y) = exp(ik|x-y|)/(4 pi |x-y|).
+Warp assembles dense complex operators in float64 NumPy solves on the host.
 """
 
 from dataclasses import dataclass
@@ -17,6 +16,45 @@ wp.set_module_options({"enable_backward": False})
 # Construct non-binary constants on the host: Warp 1.12 casts kernel literals
 # through float32 even when wrapped in wp.float64(...).
 INV4PI = wp.constant(wp.float64(1/(4*np.pi)))
+
+
+@wp.func
+def _asinh_stable(z: wp.float64):
+    a = wp.abs(z)
+    value = wp.log(a + wp.sqrt(a*a + wp.float64(1.0)))
+    if z < wp.float64(0.0):
+        value = -value
+    return value
+
+
+@wp.func
+def _laplace_triangle(x: wp.vec3d, a: wp.vec3d, b: wp.vec3d,
+                      c: wp.vec3d, normal: wp.vec3d):
+    # Surface divergence theorem: integral(1/r) = sum(edge_height*edge_log)
+    # - signed_height*solid_angle. The solid angle gives integral(d_n 1/r).
+    va, vb, vc = a-x, b-x, c-x
+    ra, rb, rc = wp.length(va), wp.length(vb), wp.length(vc)
+    h = wp.dot(va,normal)
+    omega = wp.float64(0.0)
+    if wp.abs(h) > wp.float64(1.e-14)*wp.max(ra,wp.max(rb,rc)):
+        determinant = wp.dot(va,wp.cross(vb,vc))
+        denom = ra*rb*rc + wp.dot(va,vb)*rc + wp.dot(vb,vc)*ra + wp.dot(vc,va)*rb
+        omega = wp.float64(2.0)*wp.atan2(determinant,denom)
+    potential = -h*omega
+    for edge in range(3):
+        u, v = va, vb
+        if edge == 1:
+            u, v = vb, vc
+        elif edge == 2:
+            u, v = vc, va
+        tangent = (v-u)/wp.length(v-u)
+        height = wp.dot(u,wp.cross(tangent,normal))
+        rho = wp.length(wp.cross(u,tangent))
+        if rho > wp.float64(0.0):
+            t0 = wp.dot(u,tangent)
+            t1 = t0 + wp.length(v-u)
+            potential += height*(_asinh_stable(t1/rho)-_asinh_stable(t0/rho))
+    return wp.vec2d(potential*INV4PI,-omega*INV4PI)
 
 
 @wp.func
@@ -41,8 +79,7 @@ def _self_single_layer(
         t0 = wp.dot(va, (vb - va) / length)
         t1 = t0 + length
         # Exact integral of 1/r on this fan triangle (boundary divergence theorem).
-        laplace = height * (wp.log((t1 + wp.sqrt(t1*t1 + height*height)) / height)
-                            - wp.log((t0 + wp.sqrt(t0*t0 + height*height)) / height))
+        laplace = height * (_asinh_stable(t1/height)-_asinh_stable(t0/height))
         result += wp.vec2d(laplace * INV4PI, wp.float64(0.0))
         # Book eqs. (5.2.10)-(5.2.11): xi=rho*cos(chi), eta=rho*sin(chi).
         # Integrate rho analytically; only the smooth angular correction remains.
@@ -97,6 +134,9 @@ def _integrate(
         s = _self_single_layer(x, a, b, c, k, angles, angle_weights)
         # Principal-value double-layer self integral on a flat panel is zero.
     else:
+        static = _laplace_triangle(x,a,b,c,normals[j])
+        s = wp.vec2d(static[0],wp.float64(0.0))
+        d = wp.vec2d(static[1],wp.float64(0.0))
         for q in range(weights.shape[0]):
             bc = barycentric[q]
             y = bc[0]*a + bc[1]*b + bc[2]*c
@@ -106,9 +146,20 @@ def _integrate(
             cs = wp.cos(kr)
             sn = wp.sin(kr)
             factor = areas[j]*weights[q]*INV4PI/r
-            s += factor*wp.vec2d(cs, sn)
+            # Integrate only the smoother Helmholtz remainder numerically.
+            half_sine = wp.sin(kr/wp.float64(2.0))
+            cm1 = -wp.float64(2.0)*half_sine*half_sine
+            s += factor*wp.vec2d(cm1, sn)
             dn = wp.dot(delta, normals[j])/(r*r)
-            d += factor*dn*wp.vec2d(-cs-kr*sn, -sn+kr*cs)
+            re = -cm1-kr*sn
+            im = -sn+kr*cs
+            if wp.abs(kr) < wp.float64(0.01):
+                z2 = kr*kr
+                re = z2*(-wp.float64(0.5)+z2*(wp.float64(1.0)/wp.float64(8.0)
+                     -z2/wp.float64(144.0)))
+                im = kr*z2*(-wp.float64(1.0)/wp.float64(3.0)
+                     +z2*(wp.float64(1.0)/wp.float64(30.0)-z2/wp.float64(840.0)))
+            d += factor*dn*wp.vec2d(re,im)
     single_layer[i, j] = s
     double_layer[i, j] = d
 
@@ -251,7 +302,10 @@ class HelmholtzBEM:
             self._bary, self._weights, self._angles, self._angle_weights,
             wp.float64(self.k), s, d], device=self.device)
         sr, dr = s.numpy(), d.numpy()
-        return sr[..., 0]+1j*sr[..., 1], dr[..., 0]+1j*dr[..., 1]
+        result = sr[..., 0]+1j*sr[..., 1], dr[..., 0]+1j*dr[..., 1]
+        if not all(np.isfinite(a).all() for a in result):
+            raise ValueError("Non-finite boundary integral; inspect mesh quality and target positions")
+        return result
 
     def assemble(self):
         self.S, self.D = self._operators(self.mesh.centroids,

@@ -109,6 +109,46 @@ class NumericalTests(unittest.TestCase):
                     self.assertLess(rel_error(solution.evaluate(points), exact(points, solver.k)), 0.02)
                     self.assertLess(solution.relative_residual, 1e-12)
 
+    def test_mixed_boundary_conditions(self):
+        mask = self.mesh.centroids[:, 0] > 0
+        for domain in ("interior", "exterior"):
+            solver = self.solver(domain=domain)
+            exact = plane_wave if domain == "interior" else outgoing_point_source
+            u, q = exact(self.mesh.centroids, solver.k, normals=self.mesh.normals)
+            points = (np.array([[0.01, 0.02, -0.03], [-0.01, 0.01, 0.02]])
+                      if domain == "interior" else np.array([[0.2, 0.1, 0.1], [-0.2, 0.1, 0.1]]))
+            with self.subTest(domain=domain):
+                solution = solver.solve_mixed(mask, u=u, q=q)
+                np.testing.assert_array_equal(solution.u[mask], u[mask])
+                np.testing.assert_array_equal(solution.q[~mask], q[~mask])
+                self.assertLess(rel_error(solution.u, u), 0.04)
+                self.assertLess(rel_error(solution.q, q), 0.04)
+                self.assertLess(rel_error(solution.evaluate(points), exact(points, solver.k)), 0.02)
+                self.assertLess(solution.relative_residual, 1e-12)
+                matrix, rhs = solver.mixed_system(mask, u=u, q=q)
+                unknown = np.where(mask, solution.q, solution.u)
+                np.testing.assert_allclose(matrix @ unknown, rhs, atol=1e-12)
+
+                for all_dirichlet in (True, False):
+                    uniform_mask = np.full(len(mask), all_dirichlet)
+                    mixed = solver.solve_mixed(uniform_mask, u=u, q=q)
+                    uniform = solver.solve_dirichlet(u) if all_dirichlet else solver.solve_neumann(q)
+                    np.testing.assert_allclose(mixed.u, uniform.u, atol=1e-12)
+                    np.testing.assert_allclose(mixed.q, uniform.q, atol=1e-12)
+
+    def test_mixed_boundary_validation_and_static_limit(self):
+        solver = self.solver(k=0, domain="interior")
+        n = len(self.mesh.faces)
+        for mask in (np.ones(n), np.ones(n-1, dtype=bool), True):
+            with self.subTest(mask=mask), self.assertRaises(ValueError):
+                solver.mixed_system(mask)
+        with self.assertRaises(ValueError):
+            solver.solve_mixed(np.zeros(n, dtype=bool))
+        mask = self.mesh.centroids[:, 0] > 0
+        solution = solver.solve_mixed(mask, u=1, q=0)
+        np.testing.assert_allclose(solution.u, 1, atol=1e-3)
+        np.testing.assert_allclose(solver.H @ solution.u, solver.S @ solution.q, atol=1e-12)
+
     def test_monopole_mesh_convergence(self):
         errors = []
         mesh = self.mesh

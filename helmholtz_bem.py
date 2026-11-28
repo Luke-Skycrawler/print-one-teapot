@@ -293,6 +293,40 @@ class HelmholtzBEM:
         u = np.linalg.solve(self.H, self.S @ q)
         return BoundarySolution(self, u, q)
 
+    def mixed_system(self, dirichlet_mask, u=0, q=0):
+        """Return A, b for mixed boundary conditions, with A @ x = b.
+
+        The boolean mask selects panels with prescribed pressure u; the other
+        panels have prescribed outward pressure derivative q. Inputs are scalars
+        or full per-panel arrays. In x, each Dirichlet panel holds unknown q and
+        each Neumann panel holds unknown u, in the original panel order.
+        """
+        mask = np.asarray(dirichlet_mask)
+        if mask.dtype != np.bool_ or mask.shape != (len(self.mesh.faces),):
+            raise ValueError("dirichlet_mask must be a boolean array with one entry per triangle")
+        u = self._boundary_values(u)
+        q = self._boundary_values(q)
+        if self.S is None:
+            self.assemble()
+        # H u = S q. Unknowns remain in panel order so the returned matrix
+        # can also be inspected for homogeneous mixed-boundary resonances.
+        matrix = np.where(mask[None, :], self.S, -self.H)
+        rhs = self.H[:, mask] @ u[mask] - self.S[:, ~mask] @ q[~mask]
+        return matrix, rhs
+
+    def solve_mixed(self, dirichlet_mask, u=0, q=0):
+        """Solve prescribed u on masked panels and prescribed q on the rest."""
+        mask = np.asarray(dirichlet_mask)
+        matrix, rhs = self.mixed_system(mask, u=u, q=q)
+        if self.k == 0 and self.domain == "interior" and not mask.any():
+            raise ValueError("interior Laplace Neumann problem needs compatibility and a gauge")
+        unknown = np.linalg.solve(matrix, rhs)
+        pressure = self._boundary_values(u)
+        derivative = self._boundary_values(q)
+        derivative[mask] = unknown[mask]
+        pressure[~mask] = unknown[~mask]
+        return BoundarySolution(self, pressure, derivative)
+
 
 @dataclass
 class BoundarySolution:

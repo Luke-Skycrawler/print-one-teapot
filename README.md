@@ -244,6 +244,32 @@ to all triangles. `assemble()` returns `S, D`; `bem.H` includes the jump term.
 The optional CLI `.npz` contains mesh data, computed and exact boundary traces,
 field target coordinates, computed and exact fields, and the final JSON report.
 
+### Mixed boundary conditions
+
+`solve_mixed` prescribes pressure on selected triangles and outward pressure
+derivative on the remainder. Supply a boolean mask with one entry per triangle;
+`True` selects a Dirichlet panel. Both values may be scalars or arrays in mesh
+face order. For example, with an interior air-volume mesh and a mask identifying
+the panels that cover openings:
+
+```python
+bem = HelmholtzBEM(mesh, k=10, domain="interior")
+opening_mask = ...  # Boolean array in mesh face order, True at each opening
+solution = bem.solve_mixed(opening_mask, u=0, q=0)
+```
+
+This specifies zero acoustic pressure at the openings and zero normal pressure
+derivative at the remaining rigid walls. STL files do not contain these labels;
+the caller must identify the opening panels. With homogeneous data at a generic
+frequency, the solution is zero; this is not a resonance finder.
+
+For custom frequency scans, `A, b = bem.mixed_system(opening_mask, u=0, q=0)`
+returns the dense system `A @ x = b`. In panel order, `x` holds the unknown
+normal derivative on Dirichlet panels and the unknown pressure on Neumann panels.
+Reassemble at each wavenumber. The same singular-frequency and quadrature
+limitations described below apply, and matrix near-singularity alone does not
+validate a physical resonance.
+
 ## Validation and limits
 
 ```powershell
@@ -274,7 +300,7 @@ phase convention, mesh scaling, and CLI exports.
   single connected body without self-intersections. Open surfaces and inconsistent
   edge winding are rejected. A globally inward mesh is flipped automatically;
   self-intersections are not detected.
-- Wavenumbers are real and nonnegative. Mixed/Robin conditions, scattering
+- Wavenumbers are real and nonnegative. Robin conditions, scattering
   incident-field bookkeeping, higher-order elements, and lossy complex
   wavenumbers are outside this minimal implementation.
 - Interior Laplace Neumann data require compatibility and a gauge; that case

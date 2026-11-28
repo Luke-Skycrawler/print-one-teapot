@@ -1,6 +1,6 @@
 """Numerical checks; run: python -m unittest discover -s tests -v.
 
-SciPy is used only for independent adaptive-integration reference values.
+SciPy supplies independent adaptive-integration reference values.
 """
 
 from pathlib import Path
@@ -148,6 +148,28 @@ class NumericalTests(unittest.TestCase):
         solution = solver.solve_mixed(mask, u=1, q=0)
         np.testing.assert_allclose(solution.u, 1, atol=1e-3)
         np.testing.assert_allclose(solver.H @ solution.u, solver.S @ solution.q, atol=1e-12)
+
+    def test_wavenumber_derivatives(self):
+        mask = self.mesh.centroids[:, 0] > 0
+        for k in (0, 1e-8, 10, 200):
+            with self.subTest(k=k):
+                solver = self.solver(k=k, domain="interior")
+                ds, dd = solver.assemble_k_derivatives()
+                derivative = solver.mixed_matrix_k_derivative(mask)
+                np.testing.assert_allclose(derivative, np.where(mask[None, :], ds, -dd))
+                h = 1e-4
+                sp, dp = self.solver(k=k+h, domain="interior").assemble()
+                if k >= h:
+                    sm, dm = self.solver(k=k-h, domain="interior").assemble()
+                    reference_s, reference_d = (sp-sm)/(2*h), (dp-dm)/(2*h)
+                else:
+                    s0, d0 = solver.assemble()
+                    s2, d2 = self.solver(k=k+2*h, domain="interior").assemble()
+                    reference_s = (-3*s0+4*sp-s2)/(2*h)
+                    reference_d = (-3*d0+4*dp-d2)/(2*h)
+                np.testing.assert_allclose(ds, reference_s, rtol=2e-7, atol=2e-11)
+                np.testing.assert_allclose(dd, reference_d, rtol=2e-7, atol=2e-11)
+                np.testing.assert_array_equal(np.diag(dd), 0)
 
     def test_monopole_mesh_convergence(self):
         errors = []

@@ -115,6 +115,67 @@ def _integrate(
     double_layer[i, j] = d
 
 
+@wp.kernel
+def _integrate_k_derivative(
+    vertices: wp.array(dtype=wp.vec3d), faces: wp.array2d(dtype=wp.int32),
+    targets: wp.array(dtype=wp.vec3d), normals: wp.array(dtype=wp.vec3d),
+    areas: wp.array(dtype=wp.float64), barycentric: wp.array(dtype=wp.vec3d),
+    weights: wp.array(dtype=wp.float64), angles: wp.array(dtype=wp.float64),
+    angle_weights: wp.array(dtype=wp.float64), k: wp.float64,
+    ds: wp.array2d(dtype=wp.vec2d), dd: wp.array2d(dtype=wp.vec2d),
+):
+    i, j = wp.tid()
+    a = vertices[faces[j, 0]]
+    b = vertices[faces[j, 1]]
+    c = vertices[faces[j, 2]]
+    x = targets[i]
+    s = wp.vec2d(wp.float64(0.0))
+    d = wp.vec2d(wp.float64(0.0))
+    if i == j:
+        # Differentiate the same polar angular rule used by _self_single_layer.
+        for edge in range(3):
+            va = a - x
+            vb = b - x
+            if edge == 1:
+                va = b - x
+                vb = c - x
+            elif edge == 2:
+                va = c - x
+                vb = a - x
+            jac = wp.length(wp.cross(va, vb))
+            for q in range(angles.shape[0]):
+                chi = angles[q]
+                cs = wp.cos(chi)
+                sn = wp.sin(chi)
+                radial = wp.float64(1.0)/(cs+sn)
+                metric = wp.length(cs*va+sn*vb)
+                z = k*metric*radial
+                re = wp.float64(0.0)
+                im = wp.float64(0.0)
+                if wp.abs(z) < wp.float64(0.01):
+                    z2 = z*z
+                    re = z*(-wp.float64(1.0)/wp.float64(3.0) + z2*(wp.float64(1.0)/wp.float64(30.0) - z2/wp.float64(840.0)))
+                    im = wp.float64(0.5) + z2*(-wp.float64(1.0)/wp.float64(8.0) + z2*(wp.float64(1.0)/wp.float64(144.0) - z2/wp.float64(5760.0)))
+                else:
+                    re = (z*wp.cos(z)-wp.sin(z))/(z*z)
+                    im = (z*wp.sin(z)+wp.cos(z)-wp.float64(1.0))/(z*z)
+                s += INV4PI*jac*angle_weights[q]*radial*radial*wp.vec2d(re, im)
+    else:
+        for q in range(weights.shape[0]):
+            bc = barycentric[q]
+            y = bc[0]*a + bc[1]*b + bc[2]*c
+            delta = y-x
+            r = wp.length(delta)
+            kr = k*r
+            cs = wp.cos(kr)
+            sn = wp.sin(kr)
+            factor = areas[j]*weights[q]*INV4PI
+            s += factor*wp.vec2d(-sn, cs)
+            d += (-k*factor*wp.dot(delta, normals[j])/r)*wp.vec2d(cs, sn)
+    ds[i, j] = s
+    dd[i, j] = d
+
+
 @dataclass
 class TriangleMesh:
     """Closed, consistently wound triangular surface, oriented outward."""
@@ -267,6 +328,32 @@ class HelmholtzBEM:
         jump = 0.5 if self.domain == "interior" else -0.5
         self.H = self.D + jump*np.eye(len(self.mesh.faces))
         return self.S, self.D
+
+    def assemble_k_derivatives(self):
+        """Return dS/dk and dD/dk at this solver's real wavenumber.
+
+        Differentiate the same numerical quadrature as assemble(), including
+        the polar self-panel rule. The jump term has zero derivative.
+        """
+        n = len(self.mesh.faces)
+        ds = wp.empty((n, n), dtype=wp.vec2d, device=self.device)
+        dd = wp.empty((n, n), dtype=wp.vec2d, device=self.device)
+        wp.launch(_integrate_k_derivative, dim=(n, n), inputs=[
+            self._vertices, self._faces,
+            wp.array(self.mesh.centroids, dtype=wp.vec3d, device=self.device),
+            self._normals, self._areas, self._bary, self._weights,
+            self._angles, self._angle_weights, wp.float64(self.k), ds, dd],
+            device=self.device)
+        sr, dr = ds.numpy(), dd.numpy()
+        return sr[..., 0]+1j*sr[..., 1], dr[..., 0]+1j*dr[..., 1]
+
+    def mixed_matrix_k_derivative(self, dirichlet_mask):
+        """Return dA/dk for the matrix returned by mixed_system()."""
+        mask = np.asarray(dirichlet_mask)
+        if mask.dtype != np.bool_ or mask.shape != (len(self.mesh.faces),):
+            raise ValueError("dirichlet_mask must be a boolean array with one entry per triangle")
+        ds, dd = self.assemble_k_derivatives()
+        return np.where(mask[None, :], ds, -dd)
 
     def _boundary_values(self, values):
         result = np.broadcast_to(np.asarray(values, dtype=np.complex128),

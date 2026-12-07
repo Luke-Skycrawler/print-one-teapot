@@ -1,0 +1,44 @@
+# Instrument and problem setup for hole placement. Copy to <instrument>.toml and fill in.
+# Coordinates are in the mesh's own frame and units (mm). Read them off the mesh in Blender
+# or a PyVista viewer until the UI supports picking.
+
+[instrument]
+mesh = ""                       # exterior surface OBJ, closed and consistently wound
+pla_density_g_cm3 = 1.24
+min_wall_thickness_mm = 3.0     # a hole is only placed where the wall is at least this thick
+
+[mouthpiece]
+lip_point_xyz = []              # where the lips touch
+axis = []                       # unit vector pointing from the instrument toward the player's mouth
+
+# Regions where no hole may go (spout, handle, lid knob, around the mouthpiece). Add as many as needed.
+[[forbidden]]
+center_xyz = []
+radius_mm = 0.0
+
+[hands]
+playing = ["right"]             # hands with fingers on holes: ["right"], ["left"] or ["right", "left"]
+measurement_files = { right = "", left = "" }
+lips_are_support = true         # count the lips as a grip contact
+
+# One entry per hole. finger: index, middle, ring, little or thumb.
+[[holes]]
+id = 1
+hand = "right"
+finger = "index"
+
+# Fingering chart: which holes are covered for each note. Target pitch is for AutoTune later.
+[[notes]]
+name = ""
+target_hz = 0.0
+covered = []                    # hole ids, e.g. [1, 2]
+
+[constraints]
+min_hole_spacing_mm = 18.0
+pad_normal_tolerance_deg = 20.0
+hole_diameter_margin_mm = 1.0   # hole must be this much smaller than the pad contact diameter
+
+[weights]
+comfort = 1.0
+joint_limit = 1.0
+wrist = 1.0

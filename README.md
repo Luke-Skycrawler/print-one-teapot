@@ -270,6 +270,138 @@ Reassemble at each wavenumber. The same singular-frequency and quadrature
 limitations described below apply, and matrix near-singularity alone does not
 validate a physical resonance.
 
+### Local resonance prediction
+
+`bem.assemble_k_derivatives()` analytically differentiates the numerical
+single- and double-layer quadrature, including the self-panel angular rule.
+`bem.mixed_matrix_k_derivative(mask)` returns `dA/dk` in the same column order
+as `mixed_system()`. The half-identity jump has zero derivative.
+
+The optional local prediction solves `A(k0) v = -delta_k A'(k0) v` and returns
+complex corrections and vectors:
+
+```python
+from resonance import linearized_candidates
+
+A, _ = bem.mixed_system(opening_mask)
+B = bem.mixed_matrix_k_derivative(opening_mask)
+delta_k, modes = linearized_candidates(A, B, count=3, backend="scipy")
+```
+
+The shift-invert operator is `-A(k0)^(-1) B`; its largest-magnitude
+eigenvalues are reciprocals of the corrections closest to zero. SciPy's ARPACK
+implementation is the default. `backend="matlab"` uses MATLAB Engine and
+`bem_linearized_eigs.m`; it requires a working MATLAB installation and engine
+in the Python environment. Matrices are exchanged through temporary MAT files,
+so the MATLAB option also needs sufficient disk and memory for dense matrices.
+
+For the specific small whistle mesh in this workspace, a reproducible example
+selects the two opening patches geometrically (STL has no boundary labels):
+
+```powershell
+conda run -n nwarp python -m pip install trimesh
+conda run -n nwarp python whistle_resonance.py --backend matlab --device cuda:0
+```
+
+The example assumes millimeters, 343 m/s, the original `interior_lowpoly.stl`
+coordinates, and a closed large end. It starts at 2200 Hz, rescales Dirichlet
+columns by a fixed length to balance units, and follows the smallest correction
+while updating only its real part. With 2,446 panels and order-12 quadrature,
+the first prediction was 2376.47 + 6.03i Hz and the next was 2370.10 + 0.53i Hz;
+MATLAB and SciPy agreed. The previous driven scan peaked at about 2375 Hz on a
+25 Hz grid. This agreement validates the local prediction against that scan,
+not against the measured pitch or a convergence study.
+
+The same opening-selection rules also apply to the 100 mm closed-piston mesh:
+
+```powershell
+conda run -n nwarp python whistle_resonance.py --mesh assets/interior_100mm_lowpoly.stl --frequency-hz 550 --quadrature-order 8 --backend matlab --device cuda:0
+```
+
+On its 8,388 panels, the first prediction was 588.14 + 0.83i Hz with both
+backends; a second SciPy real-k iteration gave 586.97 + 0.19i Hz. The earlier
+response scan peaked around 590 Hz on a 10 Hz grid. These results assume the
+piston end is sealed; they do not model the open-ended pipe or exterior radiation.
+
+These are local approximations, not a global resonance search. The current
+solver accepts real wavenumbers only, so the example cannot verify a complex
+root or infer physical damping from its imaginary part. Reassemble the original
+matrix at predicted real frequencies and inspect residuals, mode shapes,
+quadrature and mesh convergence, and possible spurious modes. Small singular
+values or eigenvalues alone do not establish a physical resonance.
+
+### M1911 boundary-condition experiments
+
+The reproducible [m1911_resonance_experiment.py](m1911_resonance_experiment.py)
+uses the workspace's `assets/interior_gun_remeshed_mouthpiece_on.stl`, the
+mouthpiece and grip reference meshes, and `assets/m1911_side_finger_positions.json`.
+Install its optional geometry dependencies with:
+
+```powershell
+python -m pip install -r requirements-analysis.txt
+```
+
+The script assumes STL dimensions are millimeters and sound speed is 343 m/s.
+It geometrically selects the mouth inlet, side window, and magazine bottom; the
+inlet and window are always pressure-release boundaries. By default it reduces
+the mesh using a 0.1 mm manifold simplification tolerance. The following
+commands reproduce the two bottom-closed configurations:
+
+```powershell
+python m1911_resonance_experiment.py --bottom closed --frequency-hz 190 --quadrature-order 12 --device cuda:0
+python m1911_resonance_experiment.py --bottom closed --finger-ports --open-fingers middle ring pinky --frequency-hz 705 --quadrature-order 16 --device cuda:0 --export-mesh output/m1911_three_finger_ports.stl --export-masks output/m1911_three_open_masks.npz
+```
+
+`--finger-ports` adds three 6 mm diameter cylindrical air channels, extending
+from the cavity to the previously sampled exterior centers. They remain capped
+in the mesh; `--open-fingers` selects caps to assign Dirichlet data. With no
+names, all three caps are rigid. These are tentative physical holes, not just
+boundary-condition switches on the original mesh. Hole locations, diameters,
+and channel lengths are assumptions, not optimized results. `--bottom open`
+changes the magazine bottom to Dirichlet. Add `--scan-hz 100 200 300` to run a
+driven frequency scan instead of the local eigenvalue iteration. Simplification
+`0` uses the full mesh and can require substantial memory. The mesh and masks
+exported together share the same face order; remeshing invalidates those masks.
+
+For the clockwise-rotated mouthpiece mesh, pass
+`--mesh assets/m1911_mouthpiece_clockwise90_remeshed.stl --mouth-rotation-deg 90`
+so the geometric boundary selection follows the rotation. Positive rotation is
+clockwise when looking from the muzzle toward the grip.
+
+With Houdini and its `hython` interpreter, a sharp-edge-preserving remesh can
+be reproduced with:
+
+```powershell
+& 'D:\Program Files\Side Effects Software\Houdini 21.0.440\bin\hython.exe' houdini_remesh.py input.stl output.stl --target-size 1.8
+```
+
+The target is in STL units. Validate topology, feature dimensions, and mesh
+quality after remeshing; preserving sharp edges can leave very thin triangles.
+
+Tests in `tests/test_m1911_resonance_experiment.py` check boundary classification
+and that a capped channel forms a single connected body with an identifiable
+cap. They use the optional geometry dependencies and skip if they are absent.
+The physical frequency still needs mesh and quadrature checks, and the model
+uses ideal pressure-release openings rather than exterior radiation.
+
+### Parametric mouthpiece and gun interior
+
+`mouthpiece_parallel.scad` creates the physical mouthpiece and imports the
+reference windway from `assets/mouthpiece_windway_air_reference.stl`.
+`gun_interior_parametric.scad` creates the **air volume**, not the outer gun
+shell. Both include `chamber_octagon.scad`; edit that file to change the shared
+outlet/barrel cross-section. The default inlet is centered with its bottom at
+Z=0. The magazine air volume is inset by 2.5 mm from each side and end, and
+the barrel axis is offset 1 mm toward the grip to retain a connected junction.
+Set `component` to `magazine` or `barrel` to export separate air volumes.
+
+`assets/mouthpiece_centered_octagon_aligned.stl` places the mouthpiece at the
+gun barrel as a reference, with its inlet at the original muzzle plane. The
+separate solid and air-volume meshes intentionally overlap at this placement;
+they are not yet a combined printable model or a combined air mesh. After any
+parameter edit, re-export the meshes, inspect the air passages and physical
+fit, and regenerate boundary labels before acoustic simulation.
+
 ## Validation and limits
 
 ```powershell
@@ -281,7 +413,8 @@ The numerical tests cover independent SciPy adaptive 2D reference integrals for
 self panels (`k=0`, `1e-8`, `10`, `200`), the double-layer derivative sign,
 triangle-rule moments, the closed-surface Laplace identity, all four
 interior/exterior Dirichlet/Neumann combinations, monopole mesh convergence,
-CPU/CUDA agreement, and mesh validation. SciPy is only a test dependency.
+CPU/CUDA agreement, mesh validation, derivative checks, and a sphere resonance
+benchmark. SciPy is also used by the local resonance solver.
 Additional SI checks cover frequency conversion, the pressure-gradient/velocity
 phase convention, mesh scaling, and CLI exports.
 

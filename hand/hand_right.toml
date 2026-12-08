@@ -46,7 +46,7 @@ index = { proximal_thickness_mm = [15], middle_thickness_mm = [12], distal_thick
 middle = { proximal_thickness_mm = [20], middle_thickness_mm = [13], distal_thickness_mm = [11], proximal_width_mm = [14], middle_width_mm = [13], distal_width_mm = [13.5] }
 ring = { proximal_thickness_mm = [12], middle_thickness_mm = [12.5], distal_thickness_mm = [12], proximal_width_mm = [15], middle_width_mm = [12], distal_width_mm = [13] }
 little = { proximal_thickness_mm = [12.5], middle_thickness_mm = [12], distal_thickness_mm = [10], proximal_width_mm = [15], middle_width_mm = [12], distal_width_mm = [12] }
-thumb = { proximal_thickness_mm = [21], middle_thickness_mm = [13.5], distal_thickness_mm = [10], proximal_width_mm = [], middle_width_mm = [14], distal_width_mm = [14] }
+thumb = { proximal_thickness_mm = [21], middle_thickness_mm = [13.5], distal_thickness_mm = [10], proximal_width_mm = [15], middle_width_mm = [14], distal_width_mm = [14] }
 
 # Ink the fingertip and press it on paper as if covering a hole; mark where the fingertip end was.
 # contact_diameter = smallest width of the ink blot (the largest hole this finger can seal).
@@ -70,19 +70,19 @@ thumb = { cmc_flex = [-8.9, 29.3], cmc_abd = [0.0, 34.0], mcp_flex = [-19.8, 47.
 # DIP-PIP coupling: side photos of one finger at 6-8 bend levels, each sample is [pip_deg, dip_deg].
 # The loader fits dip = ratio * pip; leave empty to use the literature ratio.
 [coupling]
-index_samples = [[-8.5, 4.1], [10.9, 10.1], [32.1, 25.5], [48.8, 34.0], [47.1, 36.8], [52.3, 37.7], [60.9, 53.3]]
+index_samples = [[-8.3, 4.1], [10.8, 10.1], [32.4, 25.5], [53.5, 34.0], [45.3, 36.8], [52.5, 37.7], [60.9, 53.3]]
 middle_samples = []
 
 # Relaxed holding pose: hold the test bottle (or a similar object) loosely, photograph from two sides.
 # Joint angles in degrees, same sign conventions as range_of_motion.
 [rest_pose]
-index = { mcp_flex = [], mcp_abd = [], pip_flex = [] }
-middle = { mcp_flex = [], mcp_abd = [], pip_flex = [] }
-ring = { mcp_flex = [], mcp_abd = [], pip_flex = [] }
-little = { mcp_flex = [], mcp_abd = [], pip_flex = [] }
-thumb = { cmc_flex = [], cmc_abd = [], mcp_flex = [], ip_flex = [] }
+index = { mcp_flex = [24.9], mcp_abd = [-2.4], pip_flex = [28.9] }
+middle = { mcp_flex = [24.9], mcp_abd = [0.0], pip_flex = [28.9] }
+ring = { mcp_flex = [24.9], mcp_abd = [1.0], pip_flex = [28.9] }
+little = { mcp_flex = [24.9], mcp_abd = [15.1], pip_flex = [28.9] }
+thumb = { cmc_flex = [], cmc_abd = [], mcp_flex = [18.5], ip_flex = [8.5] }
 
 # Playing posture: hold the test bottle at your lips as if playing, comfortably.
 # Distance from the lips to the wrist-crease midpoint of this hand; take a comfortable min and max.
 [playing_posture]
-lips_to_wrist_mm = []           # [min, max]
+lips_to_wrist_mm = [200, 200]   # [min, max]; placeholder (hand length 170 + 30), not measured

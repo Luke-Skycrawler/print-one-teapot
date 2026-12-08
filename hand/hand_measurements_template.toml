@@ -19,7 +19,7 @@ little_mcp_xyz_mm = []
 thumb_cmc_xyz_mm = []           # base of the thumb metacarpal, felt at the anatomical snuffbox
 
 # Direction of each straight, relaxed finger in the flat photo, measured from +x toward +y.
-# This pose defines zero abduction.
+# This only sets where abduction = 0 (the reference for abduction limits); comfort is scored against [rest_pose].
 index_axis_deg = []
 middle_axis_deg = []
 ring_axis_deg = []
@@ -72,7 +72,8 @@ thumb = { cmc_flex = [], cmc_abd = [], mcp_flex = [], ip_flex = [] }
 index_samples = []
 middle_samples = []
 
-# Relaxed holding pose: hold the test bottle (or a similar object) loosely, photograph from two sides.
+# Relaxed pose that comfort is scored against: arm relaxed, hand pointing up, fingers gently curled, no effort.
+# Photograph from the thumb side and from above the fingertips.
 # Joint angles in degrees, same sign conventions as range_of_motion.
 [rest_pose]
 index = { mcp_flex = [], mcp_abd = [], pip_flex = [] }

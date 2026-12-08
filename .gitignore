@@ -9,3 +9,5 @@ models/
 
 t.md
 .venv/
+
+.local/

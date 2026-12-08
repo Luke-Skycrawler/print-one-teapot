@@ -1,0 +1,88 @@
+# Hand measurements for hole placement. Copy to <name>_<side>.toml (one file per hand) and fill in.
+# Units: millimetres and degrees. Repeated measurements are lists; the loader averages them.
+# An empty list [] means "not measured, use the literature default".
+
+[subject]
+side = "left"                  # "right" or "left"
+hand_length_mm = [170]             # distal wrist crease to middle fingertip, hand flat
+hand_breadth_mm = [71]            # full palm width across the knuckles, outer edge of index to outer edge of little finger, thumb excluded
+
+# Palm frame, read from a top-down photo of the hand lying flat, back of hand up, on graph paper.
+# Origin: midpoint of the distal wrist crease. x: toward the middle-finger MCP. y: toward the thumb.
+# z: out of the back of the hand (0 = flat palm; fill only if you photograph the knuckle arch end-on).
+# Before the photo: make a fist, put a pen dot on top of each of the 4 big knuckles (it sits over the MCP joint),
+# then open the hand flat. The dots stay on the skin and mark the joints in the photo.
+[palm]
+index_mcp_xyz_mm = [79.5, 21.6, 0]
+middle_mcp_xyz_mm = [78.0, 0.0, 0]
+ring_mcp_xyz_mm = [71.5, -17.0, 0]
+little_mcp_xyz_mm = [61.7, -29.9, 0]
+thumb_cmc_xyz_mm = [10.5, 30.3, 0]           # base of the thumb metacarpal, felt at the anatomical snuffbox
+
+# Direction of each straight, relaxed finger in the flat photo, measured from +x toward +y.
+# This pose defines zero abduction.
+index_axis_deg = [7.0]
+middle_axis_deg = [0.3]
+ring_axis_deg = [0.4]
+little_axis_deg = [-9.4]
+thumb_metacarpal_axis_deg = [25.7]        # thumb metacarpal in the same photo
+thumb_metacarpal_elevation_deg = [0.0]   # angle out of the palm plane toward the palm, from a side photo
+
+# Segment lengths: knuckle top to knuckle top on the back of the hand, joints bent 90 degrees.
+# Fingers: proximal = MCP->PIP, middle = PIP->DIP, distal = DIP->fingertip.
+# Thumb:  proximal = CMC->MCP (metacarpal), middle = MCP->IP, distal = IP->tip.
+# Take each 3 times.
+[segments]
+index = { proximal_mm = [50,50,50], middle_mm = [29,29,30], distal_mm = [25,25,24] }
+middle = { proximal_mm = [53,55, 55], middle_mm = [33,33,33], distal_mm = [25,25,25] }
+ring = { proximal_mm = [50,50,50], middle_mm = [30,31,30], distal_mm = [25,24,25] }
+little = { proximal_mm = [41,43,42], middle_mm = [23,23,22], distal_mm = [23,22,24] }
+thumb = { proximal_mm = [40,39,40], middle_mm = [33,34,33], distal_mm = [31,32,33] }
+
+# Calipers at the middle of each segment. thickness = back-to-palm side, width = side to side.
+# Gives collision radii and the pad offset (half the distal thickness).
+[thickness]
+index = { proximal_thickness_mm = [15], middle_thickness_mm = [12], distal_thickness_mm = [10], proximal_width_mm = [17], middle_width_mm = [15], distal_width_mm = [12.5] }
+middle = { proximal_thickness_mm = [20], middle_thickness_mm = [13], distal_thickness_mm = [11], proximal_width_mm = [14], middle_width_mm = [13], distal_width_mm = [13.5] }
+ring = { proximal_thickness_mm = [12], middle_thickness_mm = [12.5], distal_thickness_mm = [12], proximal_width_mm = [15], middle_width_mm = [12], distal_width_mm = [13] }
+little = { proximal_thickness_mm = [12.5], middle_thickness_mm = [12], distal_thickness_mm = [10], proximal_width_mm = [15], middle_width_mm = [12], distal_width_mm = [12] }
+thumb = { proximal_thickness_mm = [21], middle_thickness_mm = [13.5], distal_thickness_mm = [10], proximal_width_mm = [], middle_width_mm = [14], distal_width_mm = [14] }
+
+# Ink the fingertip and press it on paper as if covering a hole; mark where the fingertip end was.
+# contact_diameter = smallest width of the ink blot (the largest hole this finger can seal).
+# center_from_tip = distance from the fingertip end to the blot centre, along the finger.
+[pad]
+index = { contact_diameter_mm = [6.8], center_from_tip_mm = [3.7] }
+middle = { contact_diameter_mm = [7.4], center_from_tip_mm = [4.1] }
+ring = { contact_diameter_mm = [7.6], center_from_tip_mm = [4.3] }
+little = { contact_diameter_mm = [7.1], center_from_tip_mm = [4.7] }
+thumb = { contact_diameter_mm = [11.1], center_from_tip_mm = [8.5] }
+
+# Active range of motion as [min, max] in degrees, from side photos at full straighten and full bend.
+# Flexion is positive, extension negative. Abduction is positive toward the thumb.
+[range_of_motion]
+index = { mcp_flex = [-7.9, 79.7], mcp_abd = [-19.1, 4.9], pip_flex = [-24.4, 99.5], dip_flex = [5.1, 72.4] }
+middle = { mcp_flex = [-7.9, 79.7], mcp_abd = [-19.1, 4.9], pip_flex = [-24.4, 99.5], dip_flex = [5.1, 72.4] }
+ring = { mcp_flex = [-7.9, 79.7], mcp_abd = [-19.1, 4.9], pip_flex = [-24.4, 99.5], dip_flex = [5.1, 72.4] }
+little = { mcp_flex = [-7.9, 79.7], mcp_abd = [-19.1, 4.9], pip_flex = [-24.4, 99.5], dip_flex = [5.1, 72.4] }
+thumb = { cmc_flex = [-8.9, 29.3], cmc_abd = [0.0, 34.0], mcp_flex = [-19.8, 47.1], ip_flex = [-34.0, 81.0] }
+
+# DIP-PIP coupling: side photos of one finger at 6-8 bend levels, each sample is [pip_deg, dip_deg].
+# The loader fits dip = ratio * pip; leave empty to use the literature ratio.
+[coupling]
+index_samples = [[-8.5, 4.1], [10.9, 10.1], [32.1, 25.5], [48.8, 34.0], [47.1, 36.8], [52.3, 37.7], [60.9, 53.3]]
+middle_samples = []
+
+# Relaxed holding pose: hold the test bottle (or a similar object) loosely, photograph from two sides.
+# Joint angles in degrees, same sign conventions as range_of_motion.
+[rest_pose]
+index = { mcp_flex = [], mcp_abd = [], pip_flex = [] }
+middle = { mcp_flex = [], mcp_abd = [], pip_flex = [] }
+ring = { mcp_flex = [], mcp_abd = [], pip_flex = [] }
+little = { mcp_flex = [], mcp_abd = [], pip_flex = [] }
+thumb = { cmc_flex = [], cmc_abd = [], mcp_flex = [], ip_flex = [] }
+
+# Playing posture: hold the test bottle at your lips as if playing, comfortably.
+# Distance from the lips to the wrist-crease midpoint of this hand; take a comfortable min and max.
+[playing_posture]
+lips_to_wrist_mm = []           # [min, max]

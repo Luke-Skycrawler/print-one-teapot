@@ -64,7 +64,7 @@ def load_masks(path, count, names, mesh_path=None):
         return result
 
 
-def predict(mesh, mask, frequency, iterations, device, backend, order):
+def predict(mesh, mask, frequency, iterations, device, backend, order, _solver=None, _verify=True):
     if not np.isfinite(frequency) or frequency <= 0 or iterations < 1:
         raise ValueError("Frequency and iterations must be positive")
     if len(mesh.faces) < 4:
@@ -76,22 +76,50 @@ def predict(mesh, mask, frequency, iterations, device, backend, order):
     length = np.ptp(mesh.vertices, axis=0).max()
     previous = None
     candidate = None
+    solver = _solver or HelmholtzBEM(mesh, k, domain="interior", device=device,
+                                     quadrature_order=order)
+    use_cuda = backend in ("cuda-arnoldi", "cuda-power")
+    if use_cuda:
+        import cupy as cp
+        from gpu_resonance import nearest_eigenpair_with_fallback
+        method = backend.removeprefix("cuda-")
+        if not solver.device.is_cuda:
+            raise ValueError("CUDA eigensolver requires a CUDA assembly device")
+        cp.cuda.Device(solver.device.ordinal).use()
+        gpu_mask = cp.asarray(mask)
     for _ in range(iterations):
-        solver = HelmholtzBEM(mesh, k, domain="interior", device=device,
-                              quadrature_order=order)
-        matrix = assemble_matrix(solver, mask)
-        derivative = solver.mixed_matrix_k_derivative(mask)
-        derivative[:, mask] /= length
-        corrections, vectors = linearized_candidates(matrix, derivative,
-            count=min(3, len(mesh.faces)-2), backend=backend)
-        candidate = k + corrections[0]
+        solver.k = k
+        if use_cuda:
+            matrix = solver.mixed_matrix_cuda(mask)
+            matrix[:, gpu_mask] /= length
+            derivative = solver.mixed_matrix_cuda(mask, derivative=True)
+            derivative[:, gpu_mask] /= length
+            result = nearest_eigenpair_with_fallback(matrix, derivative, method=method)
+            correction, previous = result.eigenvalue, result.vector
+        else:
+            matrix = assemble_matrix(solver, mask)
+            derivative = solver.mixed_matrix_k_derivative(mask)
+            derivative[:, mask] /= length
+            corrections, vectors = linearized_candidates(matrix, derivative,
+                count=min(3, len(mesh.faces)-2), backend=backend)
+            correction, previous = corrections[0], vectors[:, 0]
+        candidate = k + correction
         k = float(candidate.real)
-        previous = vectors[:, 0]
         if not np.isfinite(k) or k <= 0:
             raise ValueError("Iteration left the positive real-wavenumber domain")
-    solver = HelmholtzBEM(mesh, k, domain="interior", device=device, quadrature_order=order)
-    matrix = assemble_matrix(solver, mask)
-    residual = np.linalg.norm(matrix @ previous)/(np.linalg.norm(matrix, ord=np.inf)*np.linalg.norm(previous))
+    if not _verify:
+        return candidate*c/(2*np.pi), None, None
+    if use_cuda:
+        solver.k = k
+        matrix = solver.mixed_matrix_cuda(mask)
+        matrix[:, gpu_mask] /= length
+        residual = float((cp.linalg.norm(matrix @ previous)/
+                          (cp.linalg.norm(matrix, ord=cp.inf)*cp.linalg.norm(previous))).item())
+        previous = cp.asnumpy(previous)
+    else:
+        solver.k = k
+        matrix = assemble_matrix(solver, mask)
+        residual = np.linalg.norm(matrix @ previous)/(np.linalg.norm(matrix, ord=np.inf)*np.linalg.norm(previous))
     # The unknown on Dirichlet panels is normal derivative, not pressure.
     pressure = np.where(mask, 0, np.abs(previous))
     return candidate*c/(2*np.pi), float(residual), pressure
@@ -118,17 +146,38 @@ def eigenvalue_curve(mesh, mask, start, stop, samples, device, order,
     # Keep the mesh and quadrature data on the Warp device between samples.
     solver = HelmholtzBEM(mesh, 2*np.pi*start/343, domain="interior",
                           device=device, quadrature_order=order)
+    use_cuda = backend in ("cuda-arnoldi", "cuda-power")
+    if use_cuda:
+        import cupy as cp
+        from gpu_resonance import nearest_eigenpair_with_fallback
+        if not solver.device.is_cuda:
+            raise ValueError("CUDA eigensolver requires a CUDA assembly device")
+        cp.cuda.Device(solver.device.ordinal).use()
+        gpu_mask = cp.asarray(mask)
+        length = np.ptp(mesh.vertices, axis=0).max()
 
     def sample(frequency):
         solver.k = 2*np.pi*frequency/343
         t = perf_counter()
-        matrix = assemble_matrix(solver, mask)
+        if use_cuda:
+            matrix = solver.mixed_matrix_cuda(mask)
+            matrix[:, gpu_mask] /= length
+            cp.cuda.get_current_stream().synchronize()
+        else:
+            matrix = assemble_matrix(solver, mask)
         timings["assembly"] += perf_counter()-t
         t = perf_counter()
         # Shift-invert targets the eigenvalue closest to zero. This entails an
         # LU factorization, but does not solve a driven acoustic system.
-        eigenvalue = eigs(matrix, k=1, sigma=0, which="LM", tol=1e-6,
-                          return_eigenvectors=False)[0]
+        if use_cuda:
+            result = nearest_eigenpair_with_fallback(matrix, method=backend.removeprefix("cuda-"))
+            eigenvalue = result.eigenvalue
+            if result.method == "arnoldi-fallback" and progress:
+                progress(f"Power iteration needed Arnoldi fallback at {frequency:.1f} Hz")
+            cp.cuda.get_current_stream().synchronize()
+        else:
+            eigenvalue = eigs(matrix, k=1, sigma=0, which="LM", tol=1e-6,
+                              return_eigenvectors=False)[0]
         timings["eigen"] += perf_counter()-t
         if not np.isfinite(eigenvalue):
             raise ValueError(f"Non-finite eigenvalue at {frequency:g} Hz")
@@ -139,19 +188,44 @@ def eigenvalue_curve(mesh, mask, start, stop, samples, device, order,
         if progress:
             progress(f"Sampling {index+1}/{samples}: {frequency:.1f} Hz")
     values = np.asarray(values)
-    valleys = [i for i in range(1, samples-1)
-               if values[i] < values[i-1] and values[i] < values[i+1]]
-    valleys.sort(key=lambda i: values[i])
-    refined = []
-    for index in valleys[:max_refinements]:
+    # At each coarse sample, use the local derivative to estimate a root.
+    # A sparse grid may not contain any sampled local minimum at all.
+    candidates = []
+    step = (stop-start)/(samples-1)
+    for index in range(samples) if max_refinements else ():
         if progress:
-            progress(f"Refining valley near {frequencies[index]:.1f} Hz")
+            progress(f"Estimating resonance near {frequencies[index]:.1f} Hz ({index+1}/{samples})")
         t = perf_counter()
-        candidate, residual, _ = predict(mesh, mask, frequencies[index], 2, device, backend, order)
+        try:
+            candidate, residual, _ = predict(mesh, mask, frequencies[index], 1, device, backend, order,
+                                              _solver=solver, _verify=False)
+        except (ValueError, RuntimeError):
+            timings["refinement"] += perf_counter()-t
+            continue
         timings["refinement"] += perf_counter()-t
         frequency = float(candidate.real)
-        # Do not silently assign a root from outside this valley's bracket.
-        if frequencies[index-1] <= frequency <= frequencies[index+1]:
+        # The paper accepts the estimate nearest its seed, within half a step.
+        if start <= frequency <= stop and abs(frequency-frequencies[index]) <= step/2:
+            candidates.append((abs(frequency-frequencies[index]), frequency))
+    candidates.sort()
+    refined = []
+    for _, seed in candidates:
+        if len(refined) >= max_refinements:
+            break
+        if any(abs(seed-existing[0]) < max(1., step*.02) for existing in refined):
+            continue
+        if progress:
+            progress(f"Refining candidate near {seed:.1f} Hz")
+        t = perf_counter()
+        try:
+            candidate, residual, _ = predict(mesh, mask, seed, 2, device, backend, order,
+                                              _solver=solver)
+        except (ValueError, RuntimeError):
+            timings["refinement"] += perf_counter()-t
+            continue
+        timings["refinement"] += perf_counter()-t
+        frequency = float(candidate.real)
+        if start <= frequency <= stop:
             refined.append((frequency, sample(frequency), float(residual)))
     return frequencies, values, refined, timings
 
@@ -161,6 +235,29 @@ def note_name(frequency):
     name = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")[midi % 12]
     cents = 1200*np.log2(frequency/(440*2**((midi-69)/12)))
     return f"{name}{midi//12-1} ({cents:+.0f} cents)"
+
+
+def curve_hover(mouse_x, plot_left, plot_width, padding, frequencies, magnitudes):
+    """Map the plotted x position to frequency and log-interpolated magnitude."""
+    inner_width = plot_width-2*padding
+    if inner_width <= 0:
+        raise ValueError("Plot width must exceed its padding")
+    position = np.clip((mouse_x-plot_left-padding)/inner_width, 0., 1.)
+    frequency = float(frequencies[0] + position*(frequencies[-1]-frequencies[0]))
+    logs = np.log10(np.maximum(magnitudes, 1e-300))
+    magnitude = float(10**np.interp(frequency, frequencies, logs))
+    nearest = int(np.argmin(np.abs(frequencies-frequency)))
+    return frequency, magnitude, nearest
+
+
+def frequency_sample_count(start, stop, interval):
+    """Use a uniform grid no coarser than the requested frequency interval."""
+    if not np.isfinite([start, stop, interval]).all() or not 0 < start < stop or interval <= 0:
+        raise ValueError("Require 0 < start < stop and a positive scan interval")
+    count = max(3, int(np.ceil((stop-start)/interval))+1)
+    if count > 201:
+        raise ValueError("Scan would exceed 201 samples; increase the interval")
+    return count
 
 
 def main():
@@ -175,8 +272,14 @@ def main():
     parser.add_argument("--iterations", type=int, default=3)
     parser.add_argument("--quadrature-order", type=int, default=8)
     parser.add_argument("--device", default=None)
-    parser.add_argument("--backend", choices=("scipy", "matlab"), default="scipy")
+    parser.add_argument("--backend", choices=("auto", "scipy", "matlab", "cuda-arnoldi", "cuda-power"), default="auto")
     args = parser.parse_args()
+    if args.backend == "auto":
+        import importlib.util
+        import warp as wp
+        cuda_available = (args.device != "cpu" and importlib.util.find_spec("cupy") is not None
+                          and wp.is_cuda_available())
+        args.backend = "cuda-arnoldi" if cuda_available else "scipy"
     if args.example_gun:
         if args.mesh or args.masks or args.patch or args.closed_patch:
             parser.error("--example-gun supplies mesh, masks, and initial patch states")
@@ -198,7 +301,7 @@ def main():
               "status": "Choose patches and a starting frequency.", "future": None,
               "submitted": None, "job": None, "curve": None,
               "prediction": "No resonance calculated yet.",
-              "start": 100., "stop": 400., "samples": 11}
+              "start": 100., "stop": 400., "interval": 150.}
     progress = SimpleQueue()
     pool = ThreadPoolExecutor(max_workers=1)
     ps.init()
@@ -228,6 +331,7 @@ def main():
         ui.TextWrapped(values["status"])
         ui.Separator()
         ui.TextUnformatted(f"Triangles: {len(mesh.faces)}")
+        ui.TextUnformatted(f"Eigen solver: {args.backend}")
         ui.TextColored((1., .25, .18, 1.), "Red: Dirichlet (open)")
         ui.TextColored((.65, .72, .80, 1.), "Gray: Neumann (rigid)")
         for name in state:
@@ -256,18 +360,22 @@ def main():
         ui.TextUnformatted("Smallest eigenvalue magnitude")
         start_changed, values["start"] = ui.InputFloat("Start (Hz)", values["start"])
         stop_changed, values["stop"] = ui.InputFloat("Stop (Hz)", values["stop"])
-        samples_changed, values["samples"] = ui.InputInt("Samples", values["samples"])
-        if start_changed or stop_changed or samples_changed:
+        interval_changed, values["interval"] = ui.InputFloat("Max interval (Hz)", values["interval"])
+        if start_changed or stop_changed or interval_changed:
             values["curve"] = None
         if ui.Button("Calculate eigenvalue curve") and values["future"] is None:
-            mask = selected_mask()
-            values["submitted"] = (mask.copy(), values["start"], values["stop"], values["samples"])
-            values["future"] = pool.submit(eigenvalue_curve, mesh, mask, values["start"],
-                values["stop"], values["samples"], args.device, args.quadrature_order,
-                args.backend, progress.put)
-            values["job"] = "response"
-            values["curve"] = None
-            values["status"] = "Computing eigenvalue curve..."
+            try:
+                samples = frequency_sample_count(values["start"], values["stop"], values["interval"])
+                mask = selected_mask()
+                values["submitted"] = (mask.copy(), values["start"], values["stop"], values["interval"])
+                values["future"] = pool.submit(eigenvalue_curve, mesh, mask, values["start"],
+                    values["stop"], samples, args.device, args.quadrature_order,
+                    args.backend, progress.put)
+                values["job"] = "response"
+                values["curve"] = None
+                values["status"] = f"Computing {samples} coarse samples..."
+            except ValueError as exc:
+                values["status"] = f"Invalid scan: {exc}"
         future = values["future"]
         if future is not None and future.done():
             try:
@@ -276,7 +384,7 @@ def main():
                 if values["job"] == "prediction":
                     current = (values["frequency"], values["iterations"])
                 else:
-                    current = (values["start"], values["stop"], values["samples"])
+                    current = (values["start"], values["stop"], values["interval"])
                 if not np.array_equal(submitted[0], selected_mask()) or submitted[1:] != current:
                     values["status"] = "Settings changed during calculation; predict again."
                 elif values["job"] == "prediction":
@@ -295,7 +403,7 @@ def main():
                             f"Assembly {timings['assembly']:.1f}s, eigen {timings['eigen']:.1f}s, "
                             f"refine {timings['refinement']:.1f}s.")
                     else:
-                        values["status"] = "No interior valley refined; expand the range or increase samples."
+                        values["status"] = "No candidate refined; expand the range or reduce the interval."
             except Exception as exc:
                 values["status"] = f"Calculation failed: {exc}"
                 if values["job"] == "prediction":
@@ -308,8 +416,19 @@ def main():
             log_values = np.log10(np.maximum([point[1] for point in points], 1e-300))
             # PlotLines assumes equally spaced x; interpolate for display only.
             display = np.interp(np.linspace(x[0], x[-1], 300), x, log_values)
-            ui.PlotLines("log10 |min eigenvalue|", np.asarray(display, dtype=np.float32),
+            ui.TextUnformatted("log10 |minimum eigenvalue|")
+            ui.PlotLines("##eigenvalue_graph", np.asarray(display, dtype=np.float32),
                          graph_size=(300., 120.))
+            if ui.IsItemHovered():
+                left = ui.GetItemRectMin()[0]
+                mouse_x = ui.GetMousePos()[0]
+                if left <= mouse_x <= left+300.:
+                    padding = ui.GetStyle().FramePadding[0]
+                    f, value, nearest = curve_hover(mouse_x, left, 300., padding,
+                                                    x, [point[1] for point in points])
+                    ui.SetTooltip(f"Frequency: {f:.2f} Hz\n"
+                                  f"|eigenvalue|: {value:.3g} (interpolated)\n"
+                                  f"Nearest computed: {x[nearest]:.2f} Hz, {points[nearest][1]:.3g}")
             ui.TextUnformatted(f"{frequencies[0]:.1f} Hz  to  {frequencies[-1]:.1f} Hz")
             ui.TextWrapped("Line interpolates sampled values; dips indicate candidate resonances.")
         ui.TextWrapped("Candidates require mesh and convergence checks.")

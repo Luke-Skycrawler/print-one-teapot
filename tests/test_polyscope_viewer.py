@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -13,7 +14,8 @@ HAVE_VIEWER = all(importlib.util.find_spec(name) for name in ("igl", "polyscope"
 @unittest.skipUnless(HAVE_VIEWER, "install requirements-viewer.txt")
 class ViewerTests(unittest.TestCase):
     def test_load_masks_and_predict_sphere(self):
-        from polyscope_viewer import load_mesh, load_masks, predict, eigenvalue_curve, note_name, assemble_matrix
+        from polyscope_viewer import (load_mesh, load_masks, predict, eigenvalue_curve,
+                                      note_name, assemble_matrix, curve_hover, frequency_sample_count)
         from helmholtz_bem import HelmholtzBEM, TriangleMesh
         from scipy.linalg import eigvals
 
@@ -53,7 +55,24 @@ class ViewerTests(unittest.TestCase):
             solver = HelmholtzBEM(tetra, 2*np.pi*f/343, domain="interior", device="cpu", quadrature_order=4)
             exact = np.min(np.abs(eigvals(assemble_matrix(solver, tetra_mask))))
             self.assertAlmostEqual(value, exact, places=10)
+        # Sparse, flat samples contain no discrete valley; a derivative-based
+        # candidate must still be considered.
+        with patch("scipy.sparse.linalg.eigs", return_value=np.array([1+0j])), \
+             patch("polyscope_viewer.predict", return_value=(200+0j, 0., None)):
+            _, flat, refined, _ = eigenvalue_curve(tetra, tetra_mask, 100, 300, 3, "cpu", 4,
+                                                   max_refinements=1)
+        np.testing.assert_array_equal(flat, np.ones(3))
+        self.assertEqual(refined[0][0], 200.)
         self.assertEqual(note_name(440), "A4 (+0 cents)")
+        self.assertEqual(frequency_sample_count(100, 400, 150), 3)
+        self.assertEqual(frequency_sample_count(100, 450, 150), 4)
+        with self.assertRaises(ValueError):
+            frequency_sample_count(100, 400, 0)
+        f, value, nearest = curve_hover(260, 100, 300, 10, np.array([100., 200., 300.]),
+                                        np.array([1., .01, 1.]))
+        self.assertAlmostEqual(f, 207.14285714285714)
+        self.assertEqual(nearest, 1)
+        self.assertAlmostEqual(value, 10**(-2+2/14))
 
 
 if __name__ == "__main__":

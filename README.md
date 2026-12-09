@@ -68,22 +68,47 @@ mesh's local estimate is about 186 Hz with the bottom closed. These numbers
 are an illustration, not a mesh-converged prediction of the playing pitch.
 
 The curve shows `log10` of the magnitude of the eigenvalue of the mixed BEM
-matrix nearest zero. It samples a uniform frequency grid and refines up to two
-interior minima using the analytical matrix derivative, then evaluates the
-matrix again at the refined frequencies. The displayed line interpolates
-between computed values. The result label appears above the controls, and the
-GUI reports progress and time spent on assembly, eigenvalues, and refinement.
+matrix nearest zero. The **Max interval** defaults to 150 Hz; the actual grid
+is uniform and no coarser than that, with at least three samples. At each
+sample the analytical matrix derivative proposes a nearby resonance, even if
+the coarse samples do not show a local dip. Estimates within half a grid
+interval are candidates; up to two are iterated and checked by reassembling
+the matrix at the refined frequency. The displayed line interpolates between
+computed values. The result label appears above the controls, and the GUI
+reports progress and time spent on assembly, eigenvalues, and refinement.
 
 The curve uses a fixed column scaling to balance pressure and normal-derivative
 unknowns; changing this scaling can change eigenvalue magnitudes and their
 minima for a non-normal matrix, though it does not change exact singularities.
 The interior model uses rigid walls and ideal pressure-release openings. It
 does not simulate the air jet, the player's mouth, or radiation. Sparse samples
-can miss narrow modes; endpoint minima are not refined. Shift-invert computes
+can miss narrow modes; a 150 Hz interval is an example from the paper, not a
+guarantee for every geometry or frequency range. Reduce the interval and
+compare results. Shift-invert computes
 eigenvalues with an internal LU factorization, but no driven response is solved.
 Dense matrices still require substantial memory and a calculation cannot be
 interrupted mid-solve. `--quadrature-order 4` can be faster; validate it against
 the default order 8 for each mesh.
+
+The viewer's default `--backend auto` selects GPU Arnoldi when CUDA and CuPy
+are available, otherwise SciPy on the CPU. Explicit choices are `scipy`,
+`matlab` (refinement only), `cuda-arnoldi`, and `cuda-power`. The two CUDA
+choices keep dense matrices, their LU factors and the iteration vectors on
+the GPU. Arnoldi solves its small projected non-Hermitian eigenproblem on the
+CPU. The power option tries inverse power iteration first, then falls back to
+Arnoldi when it does not converge within 24 iterations. The GUI reports which
+backend is selected and displays fallback messages during a sweep. Both GPU
+methods check the original eigenproblem residual; failure to converge is an
+error, not a frequency estimate. CuPy must match the installed CUDA runtime;
+`nwarp` already has it. `--device cpu` requires a CPU backend.
+
+For the 1,794-panel gun example, a warmed-up headless 100–400 Hz sweep at the
+default 150 Hz maximum interval, including derivative estimates and one
+refinement, took about 2.0 s using GPU Arnoldi on an RTX 3090. This is an
+example measurement, not a general speed guarantee. Power iteration converged
+rapidly near the resonance but needed Arnoldi fallback at many coarse
+frequencies where eigenvalues were clustered. Dense GPU matrices and LU
+workspace still scale quadratically with triangle count.
 
 ## Run
 

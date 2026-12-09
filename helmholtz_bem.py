@@ -370,6 +370,48 @@ class HelmholtzBEM:
         sr, dr = s.numpy(), d.numpy()
         return sr[..., 0]+1j*sr[..., 1], dr[..., 0]+1j*dr[..., 1]
 
+    def mixed_matrix_cuda(self, dirichlet_mask, derivative=False):
+        """Assemble the mixed matrix on CUDA as a CuPy complex128 array.
+
+        DLPack shares Warp's GPU buffers with CuPy; no dense matrix is copied
+        to the host. Dirichlet-column scaling is left to the caller.
+        """
+        import cupy as cp
+
+        mask = np.asarray(dirichlet_mask)
+        n = len(self.mesh.faces)
+        if mask.dtype != np.bool_ or mask.shape != (n,):
+            raise ValueError("dirichlet_mask must be a boolean array with one entry per triangle")
+        if not self.device.is_cuda:
+            raise ValueError("CUDA mixed matrix assembly requires a CUDA Warp device")
+        with cp.cuda.Device(self.device.ordinal):
+            s = wp.empty((n, n), dtype=wp.vec2d, device=self.device)
+            d = wp.empty((n, n), dtype=wp.vec2d, device=self.device)
+            points = wp.array(self.mesh.centroids, dtype=wp.vec3d, device=self.device)
+            if derivative:
+                wp.launch(_integrate_k_derivative, dim=(n, n), inputs=[
+                    self._vertices, self._faces, points, self._normals, self._areas,
+                    self._bary, self._weights, self._angles, self._angle_weights,
+                    wp.float64(self.k), s, d], device=self.device)
+            else:
+                wp.launch(_integrate, dim=(n, n), inputs=[points,
+                    wp.array(np.arange(n, dtype=np.int32), dtype=wp.int32, device=self.device),
+                    self._vertices, self._faces, self._normals, self._areas,
+                    self._bary, self._weights, self._angles, self._angle_weights,
+                    wp.float64(self.k), s, d], device=self.device)
+            # Warp and CuPy may use different streams; synchronize before the
+            # shared buffers are consumed by CuPy.
+            wp.synchronize_device(self.device)
+            single = cp.from_dlpack(wp.to_dlpack(s)).view(cp.complex128).reshape(n, n)
+            double = cp.from_dlpack(wp.to_dlpack(d)).view(cp.complex128).reshape(n, n)
+            matrix = -double
+            if not derivative:
+                jump = .5 if self.domain == "interior" else -.5
+                matrix[cp.arange(n), cp.arange(n)] -= jump
+            gpu_mask = cp.asarray(mask)
+            matrix[:, gpu_mask] = single[:, gpu_mask]
+            return matrix
+
     def assemble(self):
         self.S, self.D = self._operators(self.mesh.centroids,
                                        np.arange(len(self.mesh.faces), dtype=np.int32))

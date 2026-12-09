@@ -1,0 +1,3 @@
+-r requirements.txt
+polyscope>=2.0
+libigl>=2.5

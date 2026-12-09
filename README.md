@@ -12,6 +12,79 @@ double-layer operators in double precision on CUDA or CPU. NumPy performs the
 complex dense linear solve on the CPU. Both interior and outgoing exterior
 Dirichlet and Neumann problems are supported.
 
+## Polyscope interior viewer
+
+Install `requirements-viewer.txt` (Polyscope and libigl; Qt is not required),
+then launch with a **closed air-volume** STL or OBJ, for example:
+
+```powershell
+conda activate nwarp
+python polyscope_viewer.py assets/sphere.obj --scale 1 --frequency 1000
+```
+
+This example is a fully closed, rigid sphere. Mesh coordinates default to
+millimetres; use `--scale 1` for metres. To add opening controls, pass a
+matching `--masks path/to/masks.npz --patch inlet --patch window`. The NPZ
+contains boolean arrays with one value per triangle in the mesh's original
+face order. Each `--patch` exposes a checkbox: checked means zero-pressure
+Dirichlet; all other faces are rigid Neumann walls. Without `--patch`, the
+`dirichlet` array is used when present, otherwise matching boolean arrays are exposed.
+Without a mask file the entire interior is rigid. The mask must describe the
+exact mesh supplied; a mask from a remeshed or simplified mesh is not valid.
+The viewer checks the array length but cannot prove that face order matches.
+
+The viewer displays boundary labels and uses the existing mixed-boundary
+linearized eigenvalue calculation. It returns a **local candidate**, so the
+starting frequency matters; check the reassembled residual, other starting
+frequencies, and mesh convergence. The displayed mode is relative pressure,
+not calibrated sound pressure. This viewer does not yet edit geometry or
+paint patches. Dense matrices can consume substantial memory. `--backend
+matlab` selects the optional MATLAB Engine eigenvalue backend.
+
+### Gun interior example and eigenvalue curve
+
+The workspace example uses the previously remeshed gun and whistle interior.
+Prepare it once (requires `requirements-analysis.txt` and the original assets):
+
+```powershell
+python prepare_gun_example.py
+conda activate nwarp
+python polyscope_viewer.py --example-gun
+```
+
+The preparation script saves `assets/gun_viewer_example.stl` and the matching
+`assets/gun_viewer_example.npz`. It simplifies with a 0.25 mm tolerance and
+identifies the inlet, window, and magazine-bottom caps. The viewer initially
+marks inlet and window red (Dirichlet), with the bottom and other faces gray
+(Neumann). Use the checkboxes to change caps, **Predict resonance** for a
+local eigenvalue estimate, and **Calculate eigenvalue curve** for a coarse
+frequency sweep and derivative-based refinement. When the viewer shows a pressure mode, select **Boundary
+conditions** under its surface quantities to restore boundary colors.
+
+On the current workspace mesh, the example has 1,794 triangles; its inlet,
+window and bottom patch areas are approximately 7.41, 44.44 and 435.94 mm²,
+compared with 7.65, 44.74 and 438.54 mm² on the original mesh. The simplified
+mesh's local estimate is about 186 Hz with the bottom closed. These numbers
+are an illustration, not a mesh-converged prediction of the playing pitch.
+
+The curve shows `log10` of the magnitude of the eigenvalue of the mixed BEM
+matrix nearest zero. It samples a uniform frequency grid and refines up to two
+interior minima using the analytical matrix derivative, then evaluates the
+matrix again at the refined frequencies. The displayed line interpolates
+between computed values. The result label appears above the controls, and the
+GUI reports progress and time spent on assembly, eigenvalues, and refinement.
+
+The curve uses a fixed column scaling to balance pressure and normal-derivative
+unknowns; changing this scaling can change eigenvalue magnitudes and their
+minima for a non-normal matrix, though it does not change exact singularities.
+The interior model uses rigid walls and ideal pressure-release openings. It
+does not simulate the air jet, the player's mouth, or radiation. Sparse samples
+can miss narrow modes; endpoint minima are not refined. Shift-invert computes
+eigenvalues with an internal LU factorization, but no driven response is solved.
+Dense matrices still require substantial memory and a calculation cannot be
+interrupted mid-solve. `--quadrature-order 4` can be faster; validate it against
+the default order 8 for each mesh.
+
 ## Run
 
 The existing `warp` conda environment already contains NumPy and Warp:

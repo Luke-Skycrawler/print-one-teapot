@@ -5,3 +5,5 @@ output/
 *.pdf
 PyBEM2D-master/
 assets/
+.polyscope.ini
+imgui.ini

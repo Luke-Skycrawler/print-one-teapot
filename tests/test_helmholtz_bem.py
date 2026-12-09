@@ -93,6 +93,24 @@ class NumericalTests(unittest.TestCase):
         field = solution.evaluate(np.array([[0., 0., 0.], [0.02, -0.01, 0.03]]))
         np.testing.assert_allclose(field, 1, atol=1e-8)
 
+    def test_thin_box_static_identity(self):
+        vertices = np.array([[0,0,0], [1,0,0], [1,1,0], [0,1,0],
+                             [0,0,.001], [1,0,.001], [1,1,.001], [0,1,.001]])
+        faces = np.array([[0,2,1], [0,3,2], [4,5,6], [4,6,7],
+                          [0,1,5], [0,5,4], [1,2,6], [1,6,5],
+                          [2,3,7], [2,7,6], [3,0,4], [3,4,7]])
+        solver = HelmholtzBEM(TriangleMesh(vertices, faces), 0, device=self.device,
+                              quadrature_order=2)
+        solver.assemble()
+        np.testing.assert_allclose(solver.D.sum(axis=1), -.5, atol=5e-13, rtol=0)
+        solver = HelmholtzBEM(solver.mesh, 10, device=self.device, quadrature_order=4)
+        ds, dd = solver.assemble_k_derivatives()
+        h = 1e-4
+        plus = HelmholtzBEM(solver.mesh, 10+h, device=self.device, quadrature_order=4).assemble()
+        minus = HelmholtzBEM(solver.mesh, 10-h, device=self.device, quadrature_order=4).assemble()
+        np.testing.assert_allclose(ds, (plus[0]-minus[0])/(2*h), rtol=2e-7, atol=2e-11)
+        np.testing.assert_allclose(dd, (plus[1]-minus[1])/(2*h), rtol=2e-7, atol=2e-11)
+
     def test_interior_and_exterior_boundary_conditions(self):
         for domain in ("interior", "exterior"):
             solver = self.solver(domain=domain)

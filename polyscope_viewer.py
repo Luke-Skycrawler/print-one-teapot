@@ -5,6 +5,7 @@ an open, pressure-release (Dirichlet) patch; all other faces are rigid walls.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 import hashlib
 from pathlib import Path
 from queue import SimpleQueue, Empty
@@ -16,6 +17,8 @@ import polyscope as ps
 import polyscope.imgui as ui
 
 from helmholtz_bem import HelmholtzBEM, TriangleMesh
+from hole_design import Hole, build_design, FixedHoleTopology
+from auto_tune import TuneTarget, tune_holes
 from resonance import linearized_candidates
 
 
@@ -294,6 +297,10 @@ def main():
         parser.error("provide a mesh or --example-gun")
     mesh = load_mesh(args.mesh, args.scale)
     masks = load_masks(args.masks, len(mesh.faces), args.patch, args.mesh)
+    base_mesh, base_masks = mesh, masks
+    holes, hole_masks, hole_enabled = [], [], []
+    topology = None
+    targets = []
     if any(name not in masks for name in args.closed_patch):
         parser.error("--closed-patch must name a loaded mask")
     state = {name: name not in args.closed_patch for name in masks}
@@ -301,27 +308,83 @@ def main():
               "status": "Choose patches and a starting frequency.", "future": None,
               "submitted": None, "job": None, "curve": None,
               "prediction": "No resonance calculated yet.",
-              "start": 100., "stop": 400., "interval": 150.}
+              "start": 100., "stop": 400., "interval": 150.,
+              "scale": 1., "place_hole": False, "target_hz": 440.}
     progress = SimpleQueue()
     pool = ThreadPoolExecutor(max_workers=1)
     ps.init()
     surface = ps.register_surface_mesh("Interior", mesh.vertices, mesh.faces, smooth_shade=False)
+    surface.set_selection_mode("faces_only")
 
     def selected_mask():
         mask = np.zeros(len(mesh.faces), dtype=bool)
         for name, enabled in state.items():
             if enabled:
                 mask |= masks[name]
+        for enabled, hole_mask in zip(hole_enabled, hole_masks):
+            if enabled:
+                mask |= hole_mask
         return mask
 
     def update_mask():
         colors = np.tile([.55, .62, .70], (len(mesh.faces), 1))
         colors[selected_mask()] = [1., .25, .18]
+        for enabled, hole_mask in zip(hole_enabled, hole_masks):
+            if enabled:
+                colors[hole_mask] = [.15, .9, .3]
         surface.add_color_quantity("Boundary conditions", colors, defined_on="faces", enabled=True)
 
     update_mask()
 
+    def rebuild(new_holes, scale, enabled):
+        nonlocal mesh, masks, holes, hole_masks, hole_enabled, surface, topology
+        try:
+            new_mesh, new_masks, new_hole_masks = build_design(base_mesh, base_masks, new_holes, scale)
+            new_topology = (FixedHoleTopology(new_mesh, new_masks, new_hole_masks, new_holes, scale)
+                            if new_holes else None)
+        except (ValueError, RuntimeError) as exc:
+            values["status"] = f"Could not update design: {exc}"
+            return False
+        mesh, masks, holes = new_mesh, new_masks, new_holes
+        hole_masks, hole_enabled = new_hole_masks, enabled
+        topology = new_topology
+        targets.clear()
+        values["scale"] = scale
+        surface = ps.register_surface_mesh("Interior", mesh.vertices, mesh.faces, smooth_shade=False)
+        surface.set_selection_mode("faces_only")
+        update_mask()
+        values["curve"] = None
+        values["prediction"] = "Design changed; predict again."
+        values["status"] = f"Design updated: {len(mesh.faces)} triangles."
+        return True
+
+    def update_radii(radii):
+        nonlocal mesh, holes
+        try:
+            new_mesh = topology.deform(radii)
+        except (ValueError, RuntimeError) as exc:
+            values["status"] = f"Could not update radius: {exc}"
+            return False
+        mesh = new_mesh
+        holes = [replace(hole, radius_mm=float(radius)) for hole, radius in zip(holes, radii)]
+        surface.update_vertex_positions(mesh.vertices)
+        values["curve"] = None
+        values["prediction"] = "Design changed; predict again."
+        values["status"] = "Radii updated; triangle connectivity and labels are unchanged."
+        return True
+
+    def solve_tuning(fixed_topology, selected_targets, initial_radii, iterations):
+        def predictor(trial_mesh, mask, start):
+            candidate, residual, _ = predict(trial_mesh, mask, start, iterations,
+                                              args.device, args.backend, args.quadrature_order)
+            if residual > .001:
+                raise ValueError(f"Resonance at {candidate.real:.1f} Hz has residual {residual:.3g}")
+            return candidate.real
+        return tune_holes(fixed_topology, selected_targets, initial_radii, predictor,
+                          progress=progress.put)
+
     def callback():
+        nonlocal mesh, holes
         while True:
             try:
                 values["status"] = progress.get_nowait()
@@ -332,7 +395,37 @@ def main():
         ui.Separator()
         ui.TextUnformatted(f"Triangles: {len(mesh.faces)}")
         ui.TextUnformatted(f"Eigen solver: {args.backend}")
+        ui.BeginDisabled(values["future"] is not None)
+        changed_scale, scale = ui.SliderFloat("Scale", values["scale"], .25, 3., "%.2fx")
+        if changed_scale:
+            rebuild(list(holes), float(scale), list(hole_enabled))
+        _, values["place_hole"] = ui.Checkbox("Place hole", values["place_hole"])
+        if values["place_hole"]:
+            ui.TextWrapped("Click a rigid surface to place a circular opening.")
+        if holes:
+            ui.TextUnformatted("Hole controls")
+            remove = None
+            for i, hole in enumerate(holes):
+                changed, enabled = ui.Checkbox(f"Open hole {i+1}##hole_open_{i}", hole_enabled[i])
+                if changed:
+                    hole_enabled[i] = enabled
+                    update_mask()
+                    values["curve"] = None
+                    values["prediction"] = "Boundary changed; predict again."
+                    values["status"] = "Boundary changed; predict again."
+                changed, radius = ui.SliderFloat(f"Radius {i+1} (mm)##radius_{i}",
+                                                  hole.radius_mm, 1., 8., "%.2f mm")
+                if changed:
+                    radii = [h.radius_mm for h in holes]
+                    radii[i] = float(radius)
+                    update_radii(radii)
+                if ui.Button(f"Delete hole {i+1}##delete_{i}"):
+                    remove = i
+            if remove is not None:
+                rebuild(holes[:remove]+holes[remove+1:], values["scale"],
+                        hole_enabled[:remove]+hole_enabled[remove+1:])
         ui.TextColored((1., .25, .18, 1.), "Red: Dirichlet (open)")
+        ui.TextColored((.15, .9, .3, 1.), "Green: open hole candidate")
         ui.TextColored((.65, .72, .80, 1.), "Gray: Neumann (rigid)")
         for name in state:
             changed, enabled = ui.Checkbox(name, state[name])
@@ -342,6 +435,44 @@ def main():
                 values["curve"] = None
                 values["prediction"] = "Boundary changed; predict again."
                 values["status"] = "Boundary changed; predict again."
+        if holes:
+            ui.Separator()
+            ui.TextUnformatted("Auto-tune targets")
+            _, values["target_hz"] = ui.InputFloat("Target frequency (Hz)", values["target_hz"])
+            if ui.Button("Add target for current fingering"):
+                if not np.isfinite(values["target_hz"]) or values["target_hz"] <= 0:
+                    values["status"] = "Target frequency must be positive."
+                else:
+                    fingering = ", ".join(
+                        [f"{name}:{'open' if enabled else 'closed'}" for name, enabled in state.items()]
+                        + [f"hole {i+1}:{'open' if enabled else 'closed'}"
+                           for i, enabled in enumerate(hole_enabled)])
+                    targets.append(TuneTarget(selected_mask().copy(), float(values["target_hz"]), fingering))
+                    values["status"] = f"Added target {len(targets)}."
+            remove_target = None
+            for i, target in enumerate(targets):
+                ui.TextWrapped(f"{target.frequency:.1f} Hz ({note_name(target.frequency)}): {target.label}")
+                if ui.Button(f"Delete target {i+1}##target_delete_{i}"):
+                    remove_target = i
+            if remove_target is not None:
+                targets.pop(remove_target)
+            if targets and ui.Button("Auto-tune hole radii"):
+                values["future"] = pool.submit(solve_tuning, topology, list(targets),
+                                                np.asarray([h.radius_mm for h in holes]), values["iterations"])
+                values["job"] = "tuning"
+                values["submitted"] = None
+                values["prediction"] = "Auto-tuning..."
+                values["status"] = "Estimating radius sensitivities; this may take several solves."
+        ui.EndDisabled()
+        if (values["place_hole"] and values["future"] is None and
+                ui.IsMouseClicked(0) and not ui.GetIO().WantCaptureMouse):
+            pick = ps.pick(screen_coords=ui.GetMousePos())
+            if pick.is_hit and pick.structure_name == "Interior":
+                face = int(pick.structure_data.get("index", -1))
+                if 0 <= face < len(mesh.faces):
+                    proposed = list(holes)+[Hole(np.asarray(pick.position)/values["scale"],
+                                                 mesh.normals[face].copy(), 3.)]
+                    rebuild(proposed, values["scale"], list(hole_enabled)+[True])
         changed_f, values["frequency"] = ui.InputFloat("Starting frequency (Hz)", values["frequency"])
         changed_i, values["iterations"] = ui.InputInt("Iterations", values["iterations"])
         if changed_f or changed_i:
@@ -381,11 +512,20 @@ def main():
             try:
                 result = future.result()
                 submitted = values["submitted"]
-                if values["job"] == "prediction":
+                if values["job"] == "tuning":
+                    if update_radii(result.radii):
+                        errors = ", ".join(f"{x:+.1f}" for x in result.errors_cents)
+                        prefix = "Tuned" if result.converged else "Best found (iteration limit)"
+                        values["prediction"] = f"{prefix}: " + ", ".join(f"{x:.2f} mm" for x in result.radii)
+                        values["status"] = (f"Target errors: {errors} cents; {result.evaluations} designs. "
+                                            "Verify modes and mesh convergence.")
+                elif values["job"] == "prediction":
                     current = (values["frequency"], values["iterations"])
                 else:
                     current = (values["start"], values["stop"], values["interval"])
-                if not np.array_equal(submitted[0], selected_mask()) or submitted[1:] != current:
+                if values["job"] == "tuning":
+                    pass
+                elif not np.array_equal(submitted[0], selected_mask()) or submitted[1:] != current:
                     values["status"] = "Settings changed during calculation; predict again."
                 elif values["job"] == "prediction":
                     candidate, residual, pressure = result
@@ -406,7 +546,7 @@ def main():
                         values["status"] = "No candidate refined; expand the range or reduce the interval."
             except Exception as exc:
                 values["status"] = f"Calculation failed: {exc}"
-                if values["job"] == "prediction":
+                if values["job"] in ("prediction", "tuning"):
                     values["prediction"] = "Prediction failed; see status."
             values["future"] = None
         if values["curve"] is not None:

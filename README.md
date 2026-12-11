@@ -37,9 +37,54 @@ The viewer displays boundary labels and uses the existing mixed-boundary
 linearized eigenvalue calculation. It returns a **local candidate**, so the
 starting frequency matters; check the reassembled residual, other starting
 frequencies, and mesh convergence. The displayed mode is relative pressure,
-not calibrated sound pressure. This viewer does not yet edit geometry or
-paint patches. Dense matrices can consume substantial memory. `--backend
+not calibrated sound pressure. Dense matrices can consume substantial memory. `--backend
 matlab` selects the optional MATLAB Engine eigenvalue backend.
+
+The **Scale** slider uniformly scales the air volume (0.25–3 times the loaded
+size). Enable **Place hole** and click the mesh to add a green circular
+pressure-release patch. Each hole has an open/closed checkbox, a radius slider
+from 1 to 8 mm, and a delete button. Hole radii are physical millimetres and
+stay fixed when the model is scaled. Placing a hole reserves a conservative
+surface neighborhood and triangulates it once with libigl's Triangle. Radius
+changes move the hole and nearby vertices with a sparse harmonic deformation,
+then project them back to the reference surface. Triangle connectivity and
+boundary labels stay fixed; vertices outside the reserved neighborhood do not
+move. Adding or deleting a hole or scaling the model constructs a new topology.
+The installed libigl build must include its `igl.triangle` bindings. Overlapping
+existing openings or candidates are rejected. If a radius does not fit the
+reserved neighborhood or would invert a triangle, the edit is rejected and
+the previous design is retained. Although the slider spans 1–8 mm, a particular
+fixed mesh may support only part of that range. Any geometry edit invalidates
+old predictions.
+
+These holes are surface boundary-condition candidates on the air-volume mesh;
+they do not yet drill a channel through a printable solid or account for wall
+thickness. The surface-circle approximation works best on locally smooth,
+nearly planar areas. The tool rejects neighborhoods that cannot be flattened
+and stitched safely; a radius that does not fit a local patch may also be
+rejected. Inspect patches on tight bends and compare mesh-resolved results
+before fabrication.
+
+### Experimental finite-difference auto-tuning
+
+Place holes, select their open/closed states and the other opening states, enter
+a target frequency, and press **Add target for current fingering**. Repeat for
+other fingerings, then press **Auto-tune hole radii**. The tuner minimizes
+target errors in cents using bounded least squares and 0.1 mm finite differences
+of predicted frequencies. It uses the fixed triangle connectivity and checks
+trial meshes. More targets than holes are allowed and generally require a
+compromise. Adding or deleting holes or scaling rebuilds the mesh and clears
+the saved targets.
+
+Each trial searches locally around its target frequency; a mode can switch,
+and an optimizer or solver residual does not prove a physical pitch. This is
+an initial tool, not a global search or a coupled blowing and radiation model.
+Finite differences require several dense BEM solves per iteration. The mesh may
+become invalid before a radius reaches the 1–8 mm slider endpoints. Check the
+resulting modes and validate with refined meshes and printed measurements.
+For a closed candidate, the surface remains a rigid wall in this model; moving
+its triangles can still introduce a numerical sensitivity. The model does not
+include the physical wall-thickness or covered-hole geometry.
 
 ### Gun interior example and eigenvalue curve
 

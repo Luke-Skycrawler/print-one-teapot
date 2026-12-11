@@ -19,6 +19,7 @@ import polyscope.imgui as ui
 from helmholtz_bem import HelmholtzBEM, TriangleMesh
 from hole_design import Hole, build_design, FixedHoleTopology
 from auto_tune import TuneTarget, tune_holes
+from design_io import load_design, save_design
 from resonance import linearized_candidates
 
 
@@ -267,6 +268,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mesh", type=Path, nargs="?", help="Closed, triangular OBJ or STL")
     parser.add_argument("--example-gun", action="store_true", help="load the prepared gun interior example")
+    parser.add_argument("--design", type=Path, help="load a saved design for the selected base mesh")
     parser.add_argument("--scale", type=float, default=.001, help="metres per mesh unit (default: mm)")
     parser.add_argument("--masks", type=Path, help="NPZ containing boolean masks in mesh face order")
     parser.add_argument("--patch", action="append", default=[], help="Mask to expose as an open/closed control; repeatable")
@@ -309,7 +311,8 @@ def main():
               "submitted": None, "job": None, "curve": None,
               "prediction": "No resonance calculated yet.",
               "start": 100., "stop": 400., "interval": 150.,
-              "scale": 1., "place_hole": False, "target_hz": 440.}
+              "scale": 1., "place_hole": False, "target_hz": 440.,
+              "design_path": str(args.design or Path("outputs/design.npz"))}
     progress = SimpleQueue()
     pool = ThreadPoolExecutor(max_workers=1)
     ps.init()
@@ -373,6 +376,25 @@ def main():
         values["status"] = "Radii updated; triangle connectivity and labels are unchanged."
         return True
 
+    def restore_design(path):
+        nonlocal mesh, masks, holes, hole_masks, hole_enabled, surface, topology
+        loaded = load_design(path, base_mesh, base_masks)
+        mesh, masks, holes = loaded.mesh, loaded.masks, loaded.holes
+        hole_masks, hole_enabled, topology = loaded.hole_masks, loaded.hole_enabled, loaded.topology
+        state.clear()
+        state.update(loaded.state)
+        targets[:] = loaded.targets
+        values["scale"] = loaded.scale
+        surface = ps.register_surface_mesh("Interior", mesh.vertices, mesh.faces, smooth_shade=False)
+        surface.set_selection_mode("faces_only")
+        update_mask()
+        values["curve"] = None
+        values["prediction"] = "Loaded design; predict again."
+        values["status"] = f"Loaded {len(holes)} holes and {len(targets)} targets from {path}."
+
+    if args.design is not None:
+        restore_design(args.design)
+
     def solve_tuning(fixed_topology, selected_targets, initial_radii, iterations):
         def predictor(trial_mesh, mask, start):
             candidate, residual, _ = predict(trial_mesh, mask, start, iterations,
@@ -396,6 +418,20 @@ def main():
         ui.TextUnformatted(f"Triangles: {len(mesh.faces)}")
         ui.TextUnformatted(f"Eigen solver: {args.backend}")
         ui.BeginDisabled(values["future"] is not None)
+        _, values["design_path"] = ui.InputText("Design file", values["design_path"])
+        if ui.Button("Save design"):
+            try:
+                path = Path(values["design_path"])
+                save_design(path, base_mesh, base_masks, mesh, masks, holes, hole_masks,
+                            hole_enabled, state, values["scale"], topology, targets)
+                values["status"] = f"Saved design to {path}."
+            except (OSError, ValueError) as exc:
+                values["status"] = f"Could not save design: {exc}"
+        if ui.Button("Load design"):
+            try:
+                restore_design(Path(values["design_path"]))
+            except (OSError, ValueError, KeyError) as exc:
+                values["status"] = f"Could not load design: {exc}"
         changed_scale, scale = ui.SliderFloat("Scale", values["scale"], .25, 3., "%.2fx")
         if changed_scale:
             rebuild(list(holes), float(scale), list(hole_enabled))
@@ -406,7 +442,8 @@ def main():
             ui.TextUnformatted("Hole controls")
             remove = None
             for i, hole in enumerate(holes):
-                changed, enabled = ui.Checkbox(f"Open hole {i+1}##hole_open_{i}", hole_enabled[i])
+                hole_name = hole.name or f"hole {i+1}"
+                changed, enabled = ui.Checkbox(f"Open {hole_name}##hole_open_{i}", hole_enabled[i])
                 if changed:
                     hole_enabled[i] = enabled
                     update_mask()
@@ -445,7 +482,7 @@ def main():
                 else:
                     fingering = ", ".join(
                         [f"{name}:{'open' if enabled else 'closed'}" for name, enabled in state.items()]
-                        + [f"hole {i+1}:{'open' if enabled else 'closed'}"
+                        + [f"{holes[i].name or f'hole {i+1}'}:{'open' if enabled else 'closed'}"
                            for i, enabled in enumerate(hole_enabled)])
                     targets.append(TuneTarget(selected_mask().copy(), float(values["target_hz"]), fingering))
                     values["status"] = f"Added target {len(targets)}."

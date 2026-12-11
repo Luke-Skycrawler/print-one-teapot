@@ -23,7 +23,7 @@ class TuneResult:
 
 
 def tune_holes(topology, targets, initial_radii, predictor, *, step_mm=.1,
-               max_evaluations=12, progress=None):
+               max_evaluations=12, difference="central", progress=None):
     """Fit target frequencies using finite differences on fixed face IDs.
 
     `predictor(mesh, mask, starting_frequency)` returns a positive frequency.
@@ -35,6 +35,8 @@ def tune_holes(topology, targets, initial_radii, predictor, *, step_mm=.1,
         raise ValueError("Start with at least one radius between 1 and 8 mm")
     if not targets or not np.isfinite(step_mm) or step_mm <= 0 or max_evaluations < 1:
         raise ValueError("Add a target and choose a positive finite-difference step")
+    if difference not in ("central", "forward"):
+        raise ValueError("difference must be central or forward")
     for target in targets:
         if not np.isfinite(target.frequency) or target.frequency <= 0:
             raise ValueError("Target frequencies must be finite and positive")
@@ -83,7 +85,7 @@ def tune_holes(topology, targets, initial_radii, predictor, *, step_mm=.1,
             left, right = radii.copy(), radii.copy()
             left[i], right[i] = max(1., radii[i]-step_mm), min(8., radii[i]+step_mm)
             yl = yr = None
-            if left[i] < radii[i]:
+            if left[i] < radii[i] and (difference == "central" or right[i] == radii[i]):
                 try:
                     yl = evaluate(left)[1]
                 except InvalidGeometry:
@@ -91,6 +93,11 @@ def tune_holes(topology, targets, initial_radii, predictor, *, step_mm=.1,
             if right[i] > radii[i]:
                 try:
                     yr = evaluate(right)[1]
+                except InvalidGeometry:
+                    pass
+            if difference == "forward" and yr is None and yl is None and left[i] < radii[i]:
+                try:
+                    yl = evaluate(left)[1]
                 except InvalidGeometry:
                     pass
             if yl is not None and yr is not None:

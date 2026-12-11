@@ -19,6 +19,7 @@ class Hole:
     radius_mm: float = 3.0
     reserve_mm: float | None = None
     _reservation: object = field(default=None, repr=False, compare=False)
+    name: str = ""
 
 
 def _reserved_neighborhood(hole, vertices, faces, center, normal, reserve_mm):

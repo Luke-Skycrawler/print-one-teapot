@@ -57,6 +57,14 @@ the previous design is retained. Although the slider spans 1–8 mm, a particula
 fixed mesh may support only part of that range. Any geometry edit invalidates
 old predictions.
 
+Use **Save design** and **Load design** in the viewer to persist the mesh,
+hole positions and radii, open/closed states, scale, and auto-tune targets.
+The default path is `outputs/design.npz`; edit **Design file** to choose
+another `.npz`. Files include the fixed reference topology and reject a load
+against a different base mesh or different original boundary masks. To load
+from the command line, use `--design outputs/design.npz` with the same base
+mesh and mask options used when saving.
+
 These holes are surface boundary-condition candidates on the air-volume mesh;
 they do not yet drill a channel through a printable solid or account for wall
 thickness. The surface-circle approximation works best on locally smooth,
@@ -96,6 +104,35 @@ python prepare_gun_example.py
 conda activate nwarp
 python polyscope_viewer.py --example-gun
 ```
+
+To reproduce the earlier right-handed middle, ring, and pinky candidate
+positions on this interior, prepare the saved example and load it:
+
+```powershell
+python three_hole_example.py
+python polyscope_viewer.py --example-gun --design outputs/gun_three_holes.npz
+python evaluate_fingerings.py
+```
+
+`evaluate_fingerings.py` writes all eight local resonance estimates to
+`outputs/gun_three_hole_frequencies.csv`. It holds the magazine bottom closed,
+keeps the inlet and window open, and uses 3 mm radius surface openings. These
+are ideal pressure-release patches, not finite-length finger channels. The
+local iteration uses simpler configurations as starting points and is not a
+global proof that each reported mode is the fundamental.
+
+For the requested F5/G5/A5/B5/C6 mapping (`cco`, `coc`, `coo`, `oco`,
+`ooo`), run `python tune_gun_five_notes.py`. It starts from the saved three
+3 mm holes, uses equal-tempered targets and forward 0.1 mm finite differences,
+and writes a tuned design and before/after errors under `outputs/`. Its default
+limit is four optimizer objective steps, plus finite-difference trials;
+`--max-evaluations` changes that limit.
+These are local numerical estimates, and the requested five frequencies may
+not all be attainable with three radii and a fixed valid mesh.
+To continue from a prior fit, supply its saved `--design` and `--seed-csv`,
+and use new output paths. The CSV provides mode seeds for the same five
+fingerings; smaller `--step-mm` and `--difference central` can be used to
+check the sensitivity at additional computational cost.
 
 The preparation script saves `assets/gun_viewer_example.stl` and the matching
 `assets/gun_viewer_example.npz`. It simplifies with a 0.25 mm tolerance and

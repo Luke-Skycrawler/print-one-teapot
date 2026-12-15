@@ -1,0 +1,3 @@
+-r requirements.txt
+trimesh>=4
+manifold3d>=3

@@ -1,7 +1,10 @@
 """Constant-triangle collocation BEM for (Laplacian + k**2) u = 0.
 
-time dependence is exp(-i omega t), G(x,y) = exp(ik|x-y|)/(4 pi |x-y|).
-Warp assembles dense complex operators in float64 NumPy solves on the host.
+Time dependence is exp(-i omega t), G(x,y) = exp(ik|x-y|)/(4 pi |x-y|).
+Normals point out of the bounded body, for both interior and exterior problems.
+Warp assembles dense complex operators in float64; NumPy solves on the host.
+For SI acoustics use coordinates in m, k in rad/m, u as pressure in Pa,
+and q = dp/dn in Pa/m. See acoustics.AcousticParameters for conversions.
 """
 
 from dataclasses import dataclass
@@ -30,16 +33,16 @@ def _asinh_stable(z: wp.float64):
 @wp.func
 def _laplace_triangle(x: wp.vec3d, a: wp.vec3d, b: wp.vec3d,
                       c: wp.vec3d, normal: wp.vec3d):
-    # Surface divergence theorem: integral(1/r) = sum(edge_height*edge_log)
-    # - signed_height*solid_angle. The solid angle gives integral(d_n 1/r).
+
+    # Exact static single and double layers, including nearly touching panels.
     va, vb, vc = a-x, b-x, c-x
     ra, rb, rc = wp.length(va), wp.length(vb), wp.length(vc)
-    h = wp.dot(va,normal)
+    h = wp.dot(va, normal)
     omega = wp.float64(0.0)
-    if wp.abs(h) > wp.float64(1.e-14)*wp.max(ra,wp.max(rb,rc)):
-        determinant = wp.dot(va,wp.cross(vb,vc))
-        denom = ra*rb*rc + wp.dot(va,vb)*rc + wp.dot(vb,vc)*ra + wp.dot(vc,va)*rb
-        omega = wp.float64(2.0)*wp.atan2(determinant,denom)
+    if wp.abs(h) > wp.float64(1.e-14)*wp.max(ra, wp.max(rb, rc)):
+        determinant = wp.dot(va, wp.cross(vb, vc))
+        denom = ra*rb*rc + wp.dot(va, vb)*rc + wp.dot(vb, vc)*ra + wp.dot(vc, va)*rb
+        omega = wp.float64(2.0)*wp.atan2(determinant, denom)
     potential = -h*omega
     for edge in range(3):
         u, v = va, vb
@@ -48,13 +51,13 @@ def _laplace_triangle(x: wp.vec3d, a: wp.vec3d, b: wp.vec3d,
         elif edge == 2:
             u, v = vc, va
         tangent = (v-u)/wp.length(v-u)
-        height = wp.dot(u,wp.cross(tangent,normal))
-        rho = wp.length(wp.cross(u,tangent))
+        height = wp.dot(u, wp.cross(tangent, normal))
+        rho = wp.length(wp.cross(u, tangent))
         if rho > wp.float64(0.0):
-            t0 = wp.dot(u,tangent)
+            t0 = wp.dot(u, tangent)
             t1 = t0 + wp.length(v-u)
             potential += height*(_asinh_stable(t1/rho)-_asinh_stable(t0/rho))
-    return wp.vec2d(potential*INV4PI,-omega*INV4PI)
+    return wp.vec2d(potential*INV4PI, -omega*INV4PI)
 
 
 @wp.func
@@ -134,9 +137,9 @@ def _integrate(
         s = _self_single_layer(x, a, b, c, k, angles, angle_weights)
         # Principal-value double-layer self integral on a flat panel is zero.
     else:
-        static = _laplace_triangle(x,a,b,c,normals[j])
-        s = wp.vec2d(static[0],wp.float64(0.0))
-        d = wp.vec2d(static[1],wp.float64(0.0))
+        static = _laplace_triangle(x, a, b, c, normals[j])
+        s = wp.vec2d(static[0], wp.float64(0.0))
+        d = wp.vec2d(static[1], wp.float64(0.0))
         for q in range(weights.shape[0]):
             bc = barycentric[q]
             y = bc[0]*a + bc[1]*b + bc[2]*c
@@ -146,7 +149,6 @@ def _integrate(
             cs = wp.cos(kr)
             sn = wp.sin(kr)
             factor = areas[j]*weights[q]*INV4PI/r
-            # Integrate only the smoother Helmholtz remainder numerically.
             half_sine = wp.sin(kr/wp.float64(2.0))
             cm1 = -wp.float64(2.0)*half_sine*half_sine
             s += factor*wp.vec2d(cm1, sn)
@@ -155,13 +157,72 @@ def _integrate(
             im = -sn+kr*cs
             if wp.abs(kr) < wp.float64(0.01):
                 z2 = kr*kr
-                re = z2*(-wp.float64(0.5)+z2*(wp.float64(1.0)/wp.float64(8.0)
-                     -z2/wp.float64(144.0)))
-                im = kr*z2*(-wp.float64(1.0)/wp.float64(3.0)
-                     +z2*(wp.float64(1.0)/wp.float64(30.0)-z2/wp.float64(840.0)))
-            d += factor*dn*wp.vec2d(re,im)
+                re = z2*(-wp.float64(0.5)+z2*(wp.float64(1.0)/wp.float64(8.0)-z2/wp.float64(144.0)))
+                im = kr*z2*(-wp.float64(1.0)/wp.float64(3.0)+z2*(wp.float64(1.0)/wp.float64(30.0)-z2/wp.float64(840.0)))
+            d += factor*dn*wp.vec2d(re, im)
     single_layer[i, j] = s
     double_layer[i, j] = d
+
+
+@wp.kernel
+def _integrate_k_derivative(
+    vertices: wp.array(dtype=wp.vec3d), faces: wp.array2d(dtype=wp.int32),
+    targets: wp.array(dtype=wp.vec3d), normals: wp.array(dtype=wp.vec3d),
+    areas: wp.array(dtype=wp.float64), barycentric: wp.array(dtype=wp.vec3d),
+    weights: wp.array(dtype=wp.float64), angles: wp.array(dtype=wp.float64),
+    angle_weights: wp.array(dtype=wp.float64), k: wp.float64,
+    ds: wp.array2d(dtype=wp.vec2d), dd: wp.array2d(dtype=wp.vec2d),
+):
+    i, j = wp.tid()
+    a = vertices[faces[j, 0]]
+    b = vertices[faces[j, 1]]
+    c = vertices[faces[j, 2]]
+    x = targets[i]
+    s = wp.vec2d(wp.float64(0.0))
+    d = wp.vec2d(wp.float64(0.0))
+    if i == j:
+        # Differentiate the same polar angular rule used by _self_single_layer.
+        for edge in range(3):
+            va = a - x
+            vb = b - x
+            if edge == 1:
+                va = b - x
+                vb = c - x
+            elif edge == 2:
+                va = c - x
+                vb = a - x
+            jac = wp.length(wp.cross(va, vb))
+            for q in range(angles.shape[0]):
+                chi = angles[q]
+                cs = wp.cos(chi)
+                sn = wp.sin(chi)
+                radial = wp.float64(1.0)/(cs+sn)
+                metric = wp.length(cs*va+sn*vb)
+                z = k*metric*radial
+                re = wp.float64(0.0)
+                im = wp.float64(0.0)
+                if wp.abs(z) < wp.float64(0.01):
+                    z2 = z*z
+                    re = z*(-wp.float64(1.0)/wp.float64(3.0) + z2*(wp.float64(1.0)/wp.float64(30.0) - z2/wp.float64(840.0)))
+                    im = wp.float64(0.5) + z2*(-wp.float64(1.0)/wp.float64(8.0) + z2*(wp.float64(1.0)/wp.float64(144.0) - z2/wp.float64(5760.0)))
+                else:
+                    re = (z*wp.cos(z)-wp.sin(z))/(z*z)
+                    im = (z*wp.sin(z)+wp.cos(z)-wp.float64(1.0))/(z*z)
+                s += INV4PI*jac*angle_weights[q]*radial*radial*wp.vec2d(re, im)
+    else:
+        for q in range(weights.shape[0]):
+            bc = barycentric[q]
+            y = bc[0]*a + bc[1]*b + bc[2]*c
+            delta = y-x
+            r = wp.length(delta)
+            kr = k*r
+            cs = wp.cos(kr)
+            sn = wp.sin(kr)
+            factor = areas[j]*weights[q]*INV4PI
+            s += factor*wp.vec2d(-sn, cs)
+            d += (-k*factor*wp.dot(delta, normals[j])/r)*wp.vec2d(cs, sn)
+    ds[i, j] = s
+    dd[i, j] = d
 
 
 @dataclass
@@ -206,8 +267,14 @@ class TriangleMesh:
         self.normals = cross/twice_area[:, None]
 
     @classmethod
-    def from_obj(cls, path):
-        """Read triangular OBJ faces, including slash fields and negative indices."""
+    def from_obj(cls, path, scale_to_meters=1.0):
+        """Read triangular OBJ; multiply coordinates by meters per mesh unit.
+
+        OBJ has no intrinsic units. Default: coordinates already represent m.
+        For an OBJ authored in mm, pass scale_to_meters=0.001.
+        """
+        if not np.isfinite(scale_to_meters) or scale_to_meters <= 0:
+            raise ValueError("scale_to_meters must be finite and positive")
         vertices, faces = [], []
         for line in Path(path).read_text().splitlines():
             fields = line.split("#", 1)[0].split()
@@ -222,7 +289,7 @@ class TriangleMesh:
                 if 0 in ids:
                     raise ValueError("OBJ vertex indices cannot be zero")
                 faces.append([i-1 if i > 0 else len(vertices)+i for i in ids])
-        return cls(np.asarray(vertices), np.asarray(faces))
+        return cls(np.asarray(vertices)*scale_to_meters, np.asarray(faces))
 
     def refine(self, sphere_center=None, sphere_radius=None):
         """Split each face into four; optionally project new vertices onto a sphere."""
@@ -307,12 +374,80 @@ class HelmholtzBEM:
             raise ValueError("Non-finite boundary integral; inspect mesh quality and target positions")
         return result
 
+    def mixed_matrix_cuda(self, dirichlet_mask, derivative=False):
+        """Assemble the mixed matrix on CUDA as a CuPy complex128 array.
+
+        DLPack shares Warp's GPU buffers with CuPy; no dense matrix is copied
+        to the host. Dirichlet-column scaling is left to the caller.
+        """
+        import cupy as cp
+
+        mask = np.asarray(dirichlet_mask)
+        n = len(self.mesh.faces)
+        if mask.dtype != np.bool_ or mask.shape != (n,):
+            raise ValueError("dirichlet_mask must be a boolean array with one entry per triangle")
+        if not self.device.is_cuda:
+            raise ValueError("CUDA mixed matrix assembly requires a CUDA Warp device")
+        with cp.cuda.Device(self.device.ordinal):
+            s = wp.empty((n, n), dtype=wp.vec2d, device=self.device)
+            d = wp.empty((n, n), dtype=wp.vec2d, device=self.device)
+            points = wp.array(self.mesh.centroids, dtype=wp.vec3d, device=self.device)
+            if derivative:
+                wp.launch(_integrate_k_derivative, dim=(n, n), inputs=[
+                    self._vertices, self._faces, points, self._normals, self._areas,
+                    self._bary, self._weights, self._angles, self._angle_weights,
+                    wp.float64(self.k), s, d], device=self.device)
+            else:
+                wp.launch(_integrate, dim=(n, n), inputs=[points,
+                    wp.array(np.arange(n, dtype=np.int32), dtype=wp.int32, device=self.device),
+                    self._vertices, self._faces, self._normals, self._areas,
+                    self._bary, self._weights, self._angles, self._angle_weights,
+                    wp.float64(self.k), s, d], device=self.device)
+            # Warp and CuPy may use different streams; synchronize before the
+            # shared buffers are consumed by CuPy.
+            wp.synchronize_device(self.device)
+            single = cp.from_dlpack(wp.to_dlpack(s)).view(cp.complex128).reshape(n, n)
+            double = cp.from_dlpack(wp.to_dlpack(d)).view(cp.complex128).reshape(n, n)
+            matrix = -double
+            if not derivative:
+                jump = .5 if self.domain == "interior" else -.5
+                matrix[cp.arange(n), cp.arange(n)] -= jump
+            gpu_mask = cp.asarray(mask)
+            matrix[:, gpu_mask] = single[:, gpu_mask]
+            return matrix
+
     def assemble(self):
         self.S, self.D = self._operators(self.mesh.centroids,
                                        np.arange(len(self.mesh.faces), dtype=np.int32))
         jump = 0.5 if self.domain == "interior" else -0.5
         self.H = self.D + jump*np.eye(len(self.mesh.faces))
         return self.S, self.D
+
+    def assemble_k_derivatives(self):
+        """Return dS/dk and dD/dk at this solver's real wavenumber.
+
+        Differentiate the same numerical quadrature as assemble(), including
+        the polar self-panel rule. The jump term has zero derivative.
+        """
+        n = len(self.mesh.faces)
+        ds = wp.empty((n, n), dtype=wp.vec2d, device=self.device)
+        dd = wp.empty((n, n), dtype=wp.vec2d, device=self.device)
+        wp.launch(_integrate_k_derivative, dim=(n, n), inputs=[
+            self._vertices, self._faces,
+            wp.array(self.mesh.centroids, dtype=wp.vec3d, device=self.device),
+            self._normals, self._areas, self._bary, self._weights,
+            self._angles, self._angle_weights, wp.float64(self.k), ds, dd],
+            device=self.device)
+        sr, dr = ds.numpy(), dd.numpy()
+        return sr[..., 0]+1j*sr[..., 1], dr[..., 0]+1j*dr[..., 1]
+
+    def mixed_matrix_k_derivative(self, dirichlet_mask):
+        """Return dA/dk for the matrix returned by mixed_system()."""
+        mask = np.asarray(dirichlet_mask)
+        if mask.dtype != np.bool_ or mask.shape != (len(self.mesh.faces),):
+            raise ValueError("dirichlet_mask must be a boolean array with one entry per triangle")
+        ds, dd = self.assemble_k_derivatives()
+        return np.where(mask[None, :], ds, -dd)
 
     def _boundary_values(self, values):
         result = np.broadcast_to(np.asarray(values, dtype=np.complex128),
@@ -338,6 +473,40 @@ class HelmholtzBEM:
         q = self._boundary_values(q)
         u = np.linalg.solve(self.H, self.S @ q)
         return BoundarySolution(self, u, q)
+
+    def mixed_system(self, dirichlet_mask, u=0, q=0):
+        """Return A, b for mixed boundary conditions, with A @ x = b.
+
+        The boolean mask selects panels with prescribed pressure u; the other
+        panels have prescribed outward pressure derivative q. Inputs are scalars
+        or full per-panel arrays. In x, each Dirichlet panel holds unknown q and
+        each Neumann panel holds unknown u, in the original panel order.
+        """
+        mask = np.asarray(dirichlet_mask)
+        if mask.dtype != np.bool_ or mask.shape != (len(self.mesh.faces),):
+            raise ValueError("dirichlet_mask must be a boolean array with one entry per triangle")
+        u = self._boundary_values(u)
+        q = self._boundary_values(q)
+        if self.S is None:
+            self.assemble()
+        # H u = S q. Unknowns remain in panel order so the returned matrix
+        # can also be inspected for homogeneous mixed-boundary resonances.
+        matrix = np.where(mask[None, :], self.S, -self.H)
+        rhs = self.H[:, mask] @ u[mask] - self.S[:, ~mask] @ q[~mask]
+        return matrix, rhs
+
+    def solve_mixed(self, dirichlet_mask, u=0, q=0):
+        """Solve prescribed u on masked panels and prescribed q on the rest."""
+        mask = np.asarray(dirichlet_mask)
+        matrix, rhs = self.mixed_system(mask, u=u, q=q)
+        if self.k == 0 and self.domain == "interior" and not mask.any():
+            raise ValueError("interior Laplace Neumann problem needs compatibility and a gauge")
+        unknown = np.linalg.solve(matrix, rhs)
+        pressure = self._boundary_values(u)
+        derivative = self._boundary_values(q)
+        derivative[mask] = unknown[mask]
+        pressure[~mask] = unknown[~mask]
+        return BoundarySolution(self, pressure, derivative)
 
 
 @dataclass

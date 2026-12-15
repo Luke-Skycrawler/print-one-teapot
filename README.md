@@ -26,6 +26,16 @@ JSON files, and Python generators together.
 .\.venv\Scripts\python.exe UI\app.py
 ```
 
+## Hand model
+
+Regenerate the MuJoCo hand models from `hand/hand_left.toml` and `hand/hand_right.toml`, then
+inspect one. The `_free` variant gives the wrist a free joint.
+
+```powershell
+.\.venv\Scripts\python.exe hand\hand_model.py
+.\.venv\Scripts\python.exe -m mujoco.viewer --mjcf hand\hand_left.xml
+```
+
 ## Optional: model generation and tests
 
 With the local `models/` folder in place:

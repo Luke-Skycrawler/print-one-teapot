@@ -87,8 +87,16 @@ def _fmt(v):
     return " ".join(f"{x:.6g}" for x in np.atleast_1d(v))
 
 
+def _contact_site(parent, name, pos, normal, size):
+    ET.SubElement(parent, "site", name=name, pos=_fmt(pos), zaxis=_fmt(normal), size=_fmt(size))
+
+
 def write_mjcf(hand, path, base):
-    """Write the hand as an MJCF model (metres, degrees) with a "rest" keyframe, one pad site per digit and a palm site.
+    """Write the hand as an MJCF model (metres, degrees) with a "rest" keyframe and palm-side contact sites.
+
+    Every site is a point on the palm-side skin whose z axis points out of the skin: "<digit>_pad" (fingertip
+    pad), "<finger>_proximal_pad" and "<finger>_middle_pad" (between the knuckles), "thumb_middle_pad",
+    "<digit>_knuckle" (palm side of the MCP joint), "thenar" (the pad below the thumb) and "palm".
 
     Hand frame = palm frame mirrored for the left hand, so it stays right-handed: x toward the middle
     MCP, z out of the back of the hand, thumb on +y (right hand) or -y (left hand). Flexion turns toward
@@ -136,8 +144,7 @@ def write_mjcf(hand, path, base):
     if base == "free":
         ET.SubElement(wrist, "freejoint", name="wrist_free")
     middle = hand["digits"]["middle"]
-    ET.SubElement(wrist, "site", name="palm", size="0.01",
-                  pos=_fmt([0.55 * middle["base_mm"][0] / 1000, 0, -(middle["thickness_mm"][0] + middle["width_mm"][0]) / 4000]))
+    _contact_site(wrist, "palm", [0.55 * middle["base_mm"][0] / 1000, 0, -(middle["thickness_mm"][0] + middle["width_mm"][0]) / 4000], [0, 0, -1], 0.01)
     equality = ET.SubElement(root, "equality")
 
     for name, d in hand["digits"].items():
@@ -145,6 +152,10 @@ def write_mjcf(hand, path, base):
         base = np.array(d["base_mm"], float) / 1000 * [1, s, 1]
         radius = [(t + w) / 4000 for t, w in zip(d["thickness_mm"], d["width_mm"])]
         length = [v / 1000 for v in d["length_mm"]]
+        palm_side = np.array([0, -s, 0] if is_thumb else [0, 0, -1])
+        half_thickness = [v / 2000 for v in d["thickness_mm"]]
+        if not is_thumb:
+            _contact_site(wrist, f"{name}_knuckle", base + [0, 0, -radius[0]], [0, 0, -1], 0.005)
         ET.SubElement(wrist, "geom", name=f"{name}_metacarpal" if not is_thumb else "thumb_base", fromto=_fmt(np.r_[0, 0, 0, base]), size=_fmt(radius[0]))
         quat = _qmul(_quat([0, 0, 1], s * d["axis_deg"]), _quat([0, 1, 0], d["elevation_deg"]))
         body = ET.SubElement(wrist, "body", name=f"{name}_proximal", pos=_fmt(base), quat=_fmt(quat))
@@ -162,9 +173,14 @@ def write_mjcf(hand, path, base):
                 rest = d["rest_deg"][j] if j != "dip_flex" else d["dip_pip_ratio"] * d["rest_deg"]["pip_flex"]
                 rest_qpos.append(np.radians(rest))
             ET.SubElement(body, "geom", fromto=_fmt([0, 0, 0, length[k], 0, 0]), size=_fmt(radius[k]))
-        pad_offset = [0, -s * d["thickness_mm"][2] / 2000, 0] if is_thumb else [0, 0, -d["thickness_mm"][2] / 2000]
-        ET.SubElement(body, "site", name=f"{name}_pad", pos=_fmt(np.r_[length[2] - d["pad_from_tip_mm"] / 1000, 0, 0] + pad_offset),
-                      size=_fmt(d["pad_diameter_mm"] / 2000))
+            if is_thumb and k == 0:
+                _contact_site(body, "thenar", [0.4 * length[0], 0, -radius[0]], [0, 0, -1], 0.01)
+            elif k < 2:
+                _contact_site(body, f"{name}_{['proximal', 'middle'][k]}_pad", np.r_[length[k] / 2, 0, 0] + palm_side * half_thickness[k], palm_side, 0.005)
+            if is_thumb and k == 1:
+                _contact_site(body, "thumb_knuckle", palm_side * half_thickness[1], palm_side, 0.005)
+        _contact_site(body, f"{name}_pad", np.r_[length[2] - d["pad_from_tip_mm"] / 1000, 0, 0] + palm_side * half_thickness[2],
+                      palm_side, d["pad_diameter_mm"] / 2000)
         if not is_thumb:
             ET.SubElement(equality, "joint", joint1=f"{name}_dip_flex", joint2=f"{name}_pip_flex", polycoef=_fmt([0, d["dip_pip_ratio"], 0, 0, 0]))
 

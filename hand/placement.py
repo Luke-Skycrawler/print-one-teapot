@@ -7,7 +7,7 @@ the lips; the solver chooses the instrument's orientation and every arm and fing
 and each grip contact (thumb pad, palm) must rest on the instrument and face it, the arm and hand must stay out
 of the instrument and the head, the instrument must stay out of the head, the mouthpiece must point into the
 mouth, and the joints are pulled toward the saved rest pose (arm included). A hole goes where its finger pad
-touches. Random starts are solved with scipy least_squares; the lowest-cost pose that passes the hold check
+touches, unless the setup pins it with fixed_holes_mm, which scores an existing layout instead. Random starts are solved with scipy least_squares; the lowest-cost pose that passes the hold check
 wins. The hold check asks whether forces at the contacts and the lips, inside friction cones, can balance the
 instrument's weight.
 
@@ -132,8 +132,12 @@ def place(setup_path):
     dips = [(model.joint(f"{f}_dip_flex").qposadr[0], model.joint(f"{f}_pip_flex").qposadr[0],
              hand["digits"][f]["dip_pip_ratio"]) for f in FINGERS]
     names = hand_cfg["holes"] + hand_cfg["grip"]
+    pinned_rows = [names.index(n) for n in hand_cfg["fixed_holes_mm"]]
+    pinned_points = np.array(list(hand_cfg["fixed_holes_mm"].values()), float).reshape(-1, 3)
+    pinned_normals = surface_normal(pinned_points)
+    pinned_points -= signed_distance(pinned_points)[:, None] * pinned_normals
     sites = np.array([model.site(n if n == "palm" else f"{n}_pad").id for n in names])
-    site_bodies = model.site_bodyid[sites]
+    optional_sites = np.setdiff1d(np.arange(model.nsite), sites)
     capsules = np.where(model.geom_type == mujoco.mjtGeom.mjGEOM_CAPSULE)[0]
     radii = np.repeat(model.geom_size[capsules, 0] * 1000, len(CAPSULE_POINTS))
 
@@ -148,14 +152,15 @@ def place(setup_path):
     def contact_state(x):
         """Contacts in the instrument frame: pads, pad directions, their surface points and surface normals."""
         rotation = pose(x)
-        pads = data.site_xpos[sites] * 1000
-        offset = pads - data.xpos[site_bodies] * 1000
-        long_axis = data.xmat[site_bodies].reshape(-1, 3, 3)[:, :, 0]
-        offset -= (offset * long_axis).sum(1, keepdims=True) * long_axis
-        pads = pads @ rotation + lip
+        pads, pad_normals = skin(sites, rotation)
         surface_normals = surface_normal(pads)
-        return (pads, (offset / np.linalg.norm(offset, axis=1, keepdims=True)) @ rotation,
-                pads - signed_distance(pads)[:, None] * surface_normals, surface_normals)
+        targets = pads - signed_distance(pads)[:, None] * surface_normals
+        targets[pinned_rows], surface_normals[pinned_rows] = pinned_points, pinned_normals
+        return pads, pad_normals, targets, surface_normals
+
+    def skin(site_ids, rotation):
+        """Sites and their outward skin directions, in the instrument frame."""
+        return data.site_xpos[site_ids] * 1000 @ rotation + lip, data.site_xmat[site_ids].reshape(-1, 3, 3)[:, :, 2] @ rotation
 
     def residuals(x, w):
         pads, pad_normals, targets, target_normals = contact_state(x)
@@ -175,7 +180,15 @@ def place(setup_path):
                                w["comfort"] * (x[3:] - rest) / (q_hi - q_lo)])
 
     def hold(x):
+        """Can the contacts hold the instrument still? Uses the named contacts, the lips, and every other skin site
+        that touches the surface (within SKIN_MM, facing it)."""
         _, _, targets, target_normals = contact_state(x)
+        points, outward = skin(optional_sites, Rotation.from_rotvec(x[:3]).as_matrix())
+        distance, normals = signed_distance(points), surface_normal(points)
+        touching = (distance < SKIN_MM) & ((outward * normals).sum(1) < 0)
+        touch_names = [model.site(i).name for i in optional_sites[touching]]
+        targets = np.r_[targets, points[touching] - distance[touching, None] * normals[touching]]
+        target_normals = np.r_[target_normals, normals[touching]]
         gravity = Rotation.from_rotvec(x[:3]).inv().apply([0, 0, -weight_n])
         contact_points, inward = np.r_[targets, lip[None]], -np.r_[target_normals, axis[None]]
         columns = []
@@ -188,18 +201,21 @@ def place(setup_path):
         lp = linprog(np.ones(len(columns)), A_eq=np.array(columns).T, b_eq=np.r_[-gravity, 0, 0, 0], bounds=(0, None))
         forces = lp.x.reshape(-1, 4).sum(1) if lp.status == 0 else np.full(len(contact_points), np.nan)
         return {"feasible": lp.status == 0, "grip_force_N": float(forces.sum()),
-                "contact_force_N": dict(zip(names + ["lips"], forces.round(3).tolist()))}
+                "contact_force_N": dict(zip(names + touch_names + ["lips"], forces.round(3).tolist()))}
 
     into_mouth = Rotation.align_vectors([[-1, 0, 0]], [axis])[0]
     solutions = []
-    for _ in range(setup["search"]["starts"]):
+    starts = setup["search"]["starts"]
+    for start in range(starts):
         roll = Rotation.from_rotvec([rng.uniform(-np.pi, np.pi), 0, 0])
         x0 = np.r_[(roll * into_mouth).as_rotvec(), np.clip(rest, q_lo + 1e-6, q_hi - 1e-6)]
         for weights in (dict(w, normal=0.0, comfort=w["comfort"] * REACH_COMFORT), w):
             fit = least_squares(residuals, x0, bounds=(np.r_[np.full(3, -np.inf), q_lo], np.r_[np.full(3, np.inf), q_hi]),
                                 x_scale=1.0, max_nfev=400, args=(weights,))
             x0 = fit.x
-        solutions.append((not hold(fit.x)["feasible"], fit.cost, fit.x))
+        holds = hold(fit.x)["feasible"]
+        solutions.append((not holds, fit.cost, fit.x))
+        print(f"start {start + 1}/{starts}: cost {fit.cost:.1f}, {'holds' if holds else 'does not hold'}", flush=True)
     _, cost, x = min(solutions, key=lambda s: s[:2])
 
     pads, _, targets, target_normals = contact_state(x)

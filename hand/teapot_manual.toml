@@ -1,0 +1,34 @@
+# Scores the teapot's existing, hand-placed holes (same as teapot.toml, holes pinned).
+
+[instrument]
+parts = ["../assets/teapot_front_keyed.stl", "../assets/teapot_back_keyed.stl"]
+part_rotation_x_deg = [0, 180]  # the back half turns over onto the front; the teapot's up is +y
+seam_z_mm = 0.0
+pla_density_g_cm3 = 1.24
+
+[mouthpiece]
+lip_point_xyz = [55.7, 54.4, 0.0]      # centre of the spout tip
+axis = [0.7071, 0.7071, 0.0]           # spout tip normal
+keep_clear_mm = 15.0
+head_radius_mm = 90.0
+
+[hand]
+measurements = "hand_right.toml"
+holes = ["index", "middle", "ring"]
+grip = ["thumb", "palm"]
+fixed_holes_mm = { index = [14.4, 27.6, 32.2], middle = [0.1, 27.2, 35.3], ring = [-15.2, 27.1, 31.9] }   # centres of the front-half holes; index nearest the spout
+
+[constraints]
+min_hole_spacing_mm = 18.0
+friction = 0.5
+
+[weights]
+contact = 3.0
+normal = 3.0
+penetration = 10.0
+mouth = 10.0
+comfort = 5.0
+
+[search]
+starts = 24
+seed = 0

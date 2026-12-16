@@ -17,6 +17,7 @@ head_radius_mm = 90.0           # the head, a sphere this size behind the lips, 
 measurements = ""               # hand_<side>.toml; its [arm] places the shoulder
 holes = []                      # one hole per finger, e.g. ["index", "middle", "ring"]
 grip = ["thumb", "palm"]        # other hand contacts that hold the instrument (digit names or "palm")
+fixed_holes_mm = {}             # finger -> [x, y, z]: score an existing hole instead of placing it
 
 [constraints]
 min_hole_spacing_mm = 18.0

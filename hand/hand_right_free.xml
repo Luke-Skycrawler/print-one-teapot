@@ -10,64 +10,76 @@
     <light pos="0 0 0.5" dir="0 0 -1" />
     <body name="wrist">
       <freejoint name="wrist_free" />
-      <site name="palm" size="0.01" pos="0.040975 0 -0.0085" />
+      <site name="palm" pos="0.040975 0 -0.0085" zaxis="0 0 -1" size="0.01" />
+      <site name="index_knuckle" pos="0.0787 0.0204 -0.008" zaxis="0 0 -1" size="0.005" />
       <geom name="index_metacarpal" fromto="0 0 0 0.0787 0.0204 0" size="0.008" />
       <body name="index_proximal" pos="0.0787 0.0204 0" quat="0.999981 0 0 -0.00610861">
         <joint name="index_mcp_abd" axis="0 0 1" range="-19.1 4.9" />
         <joint name="index_mcp_flex" axis="0 1 0" range="-7.9 79.7" />
         <geom fromto="0 0 0 0.0503333 0 0" size="0.008" />
+        <site name="index_proximal_pad" pos="0.0251667 0 -0.0075" zaxis="0 0 -1" size="0.005" />
         <body name="index_middle" pos="0.0503333 0 0">
           <joint name="index_pip_flex" axis="0 1 0" range="-24.4 99.5" />
           <geom fromto="0 0 0 0.03 0 0" size="0.00675" />
+          <site name="index_middle_pad" pos="0.015 0 -0.006" zaxis="0 0 -1" size="0.005" />
           <body name="index_distal" pos="0.03 0 0">
             <joint name="index_dip_flex" axis="0 1 0" range="5.1 72.4" />
             <geom fromto="0 0 0 0.0246667 0 0" size="0.005625" />
-            <site name="index_pad" pos="0.0206667 0 -0.005" size="0.0037" />
+            <site name="index_pad" pos="0.0206667 0 -0.005" zaxis="0 0 -1" size="0.0037" />
           </body>
         </body>
       </body>
+      <site name="middle_knuckle" pos="0.0745 -0.0016 -0.0085" zaxis="0 0 -1" size="0.005" />
       <geom name="middle_metacarpal" fromto="0 0 0 0.0745 -0.0016 0" size="0.0085" />
       <body name="middle_proximal" pos="0.0745 -0.0016 0" quat="0.99961 0 0 -0.0279216">
         <joint name="middle_mcp_abd" axis="0 0 1" range="-19.1 4.9" />
         <joint name="middle_mcp_flex" axis="0 1 0" range="-7.9 79.7" />
         <geom fromto="0 0 0 0.0523333 0 0" size="0.0085" />
+        <site name="middle_proximal_pad" pos="0.0261667 0 -0.01" zaxis="0 0 -1" size="0.005" />
         <body name="middle_middle" pos="0.0523333 0 0">
           <joint name="middle_pip_flex" axis="0 1 0" range="-24.4 99.5" />
           <geom fromto="0 0 0 0.032 0 0" size="0.0065" />
+          <site name="middle_middle_pad" pos="0.016 0 -0.0065" zaxis="0 0 -1" size="0.005" />
           <body name="middle_distal" pos="0.032 0 0">
             <joint name="middle_dip_flex" axis="0 1 0" range="5.1 72.4" />
             <geom fromto="0 0 0 0.0236667 0 0" size="0.006125" />
-            <site name="middle_pad" pos="0.0195667 0 -0.0055" size="0.00355" />
+            <site name="middle_pad" pos="0.0195667 0 -0.0055" zaxis="0 0 -1" size="0.00355" />
           </body>
         </body>
       </body>
+      <site name="ring_knuckle" pos="0.0681 -0.0177 -0.00675" zaxis="0 0 -1" size="0.005" />
       <geom name="ring_metacarpal" fromto="0 0 0 0.0681 -0.0177 0" size="0.00675" />
       <body name="ring_proximal" pos="0.0681 -0.0177 0" quat="0.999799 0 0 -0.0200699">
         <joint name="ring_mcp_abd" axis="0 0 1" range="-19.1 4.9" />
         <joint name="ring_mcp_flex" axis="0 1 0" range="-7.9 79.7" />
         <geom fromto="0 0 0 0.0503333 0 0" size="0.00675" />
+        <site name="ring_proximal_pad" pos="0.0251667 0 -0.006" zaxis="0 0 -1" size="0.005" />
         <body name="ring_middle" pos="0.0503333 0 0">
           <joint name="ring_pip_flex" axis="0 1 0" range="-24.4 99.5" />
           <geom fromto="0 0 0 0.031 0 0" size="0.006125" />
+          <site name="ring_middle_pad" pos="0.0155 0 -0.00625" zaxis="0 0 -1" size="0.005" />
           <body name="ring_distal" pos="0.031 0 0">
             <joint name="ring_dip_flex" axis="0 1 0" range="5.1 72.4" />
             <geom fromto="0 0 0 0.025 0 0" size="0.00625" />
-            <site name="ring_pad" pos="0.021 0 -0.006" size="0.00335" />
+            <site name="ring_pad" pos="0.021 0 -0.006" zaxis="0 0 -1" size="0.00335" />
           </body>
         </body>
       </body>
+      <site name="little_knuckle" pos="0.0576 -0.0309 -0.006875" zaxis="0 0 -1" size="0.005" />
       <geom name="little_metacarpal" fromto="0 0 0 0.0576 -0.0309 0" size="0.006875" />
       <body name="little_proximal" pos="0.0576 -0.0309 0" quat="0.992224 0 0 -0.124467">
         <joint name="little_mcp_abd" axis="0 0 1" range="-19.1 15.1" />
         <joint name="little_mcp_flex" axis="0 1 0" range="-7.9 79.7" />
         <geom fromto="0 0 0 0.0406667 0 0" size="0.006875" />
+        <site name="little_proximal_pad" pos="0.0203333 0 -0.00625" zaxis="0 0 -1" size="0.005" />
         <body name="little_middle" pos="0.0406667 0 0">
           <joint name="little_pip_flex" axis="0 1 0" range="-24.4 99.5" />
           <geom fromto="0 0 0 0.018 0 0" size="0.006" />
+          <site name="little_middle_pad" pos="0.009 0 -0.006" zaxis="0 0 -1" size="0.005" />
           <body name="little_distal" pos="0.018 0 0">
             <joint name="little_dip_flex" axis="0 1 0" range="5.1 72.4" />
             <geom fromto="0 0 0 0.0223333 0 0" size="0.0055" />
-            <site name="little_pad" pos="0.0184333 0 -0.005" size="0.00335" />
+            <site name="little_pad" pos="0.0184333 0 -0.005" zaxis="0 0 -1" size="0.00335" />
           </body>
         </body>
       </body>
@@ -76,13 +88,16 @@
         <joint name="thumb_cmc_flex" axis="0 0 -1" range="-8.9 29.3" />
         <joint name="thumb_cmc_abd" axis="0 1 0" range="0 50" />
         <geom fromto="0 0 0 0.0396667 0 0" size="0.009" />
+        <site name="thenar" pos="0.0158667 0 -0.009" zaxis="0 0 -1" size="0.01" />
         <body name="thumb_middle" pos="0.0396667 0 0">
           <joint name="thumb_mcp_flex" axis="0 0 -1" range="-19.8 47.1" />
           <geom fromto="0 0 0 0.0353333 0 0" size="0.006875" />
+          <site name="thumb_middle_pad" pos="0.0176667 -0.00675 0" zaxis="0 -1 0" size="0.005" />
+          <site name="thumb_knuckle" pos="0 -0.00675 0" zaxis="0 -1 0" size="0.005" />
           <body name="thumb_distal" pos="0.0353333 0 0">
             <joint name="thumb_ip_flex" axis="0 0 -1" range="-34 81" />
             <geom fromto="0 0 0 0.032 0 0" size="0.006" />
-            <site name="thumb_pad" pos="0.024 -0.005 0" size="0.00535" />
+            <site name="thumb_pad" pos="0.024 -0.005 0" zaxis="0 -1 0" size="0.00535" />
           </body>
         </body>
       </body>

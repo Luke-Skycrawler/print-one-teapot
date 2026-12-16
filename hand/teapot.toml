@@ -16,6 +16,7 @@ head_radius_mm = 90.0
 measurements = "hand_right.toml"
 holes = ["index", "middle", "ring"]
 grip = ["thumb", "palm"]
+fixed_holes_mm = {}
 
 [constraints]
 min_hole_spacing_mm = 18.0

@@ -10,8 +10,8 @@ arm and finger joint so that each hole pad sits on its hole, the grip contacts (
 surface, everything faces the surface, the arm and hand stay out of the instrument and the head, the instrument
 stays out of the head, the mouthpiece points into the mouth, and the joints stay near the saved rest pose. The
 best few layouts that pass the hold check are then let free to slide their holes. Lowest cost among holding
-poses wins. The hold check asks whether forces at the contacts and the lips, inside friction cones, can balance
-the instrument's weight. fixed_holes_mm scores one given layout instead.
+poses wins. The hold check asks whether forces at the hand contacts, inside friction cones, plus a frictionless
+push from the lips along the mouthpiece axis, can balance the instrument's weight. fixed_holes_mm scores one given layout instead.
 
 Contacts may land anywhere on the outer surface except near the lip point. A per-sample `allowed` mask is
 where painted constraints will plug in.
@@ -183,8 +183,9 @@ def build(setup_path):
                                w["comfort"] * (x[3:] - rest) / (q_hi - q_lo)])
 
     def hold(x, pinned):
-        """Can the contacts hold the instrument still? Uses the named contacts, the lips, and every other skin site
-        that touches the surface (within SKIN_MM, facing it)."""
+        """Can the contacts hold the instrument still? Uses the named contacts, every other skin site that touches
+        the surface (within SKIN_MM, facing it), and the lips, which only push along the mouthpiece axis (no
+        friction), so the hand carries the weight."""
         _, _, targets, target_normals = contact_state(x, pinned)
         points, outward = skin(optional_sites, Rotation.from_rotvec(x[:3]).as_matrix())
         distance, normals = signed_distance(points), surface_normal(points)
@@ -195,11 +196,12 @@ def build(setup_path):
         gravity = Rotation.from_rotvec(x[:3]).inv().apply([0, 0, -weight_n])
         contact_points, inward = np.r_[targets, lip[None]], -np.r_[target_normals, axis[None]]
         columns = []
-        for p, n in zip(contact_points, inward):
+        friction = [cons["friction"]] * len(targets) + [0.0]
+        for p, n, mu in zip(contact_points, inward, friction):
             t1 = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
             t1 /= np.linalg.norm(t1)
             t2 = np.cross(n, t1)
-            for edge in (n + cons["friction"] * t for t in (t1, -t1, t2, -t2)):
+            for edge in (n + mu * t for t in (t1, -t1, t2, -t2)):
                 columns.append(np.r_[edge, np.cross(p - com, edge) / 100])
         lp = linprog(np.ones(len(columns)), A_eq=np.array(columns).T, b_eq=np.r_[-gravity, 0, 0, 0], bounds=(0, None))
         forces = lp.x.reshape(-1, 4).sum(1) if lp.status == 0 else np.full(len(contact_points), np.nan)

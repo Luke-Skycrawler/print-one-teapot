@@ -21,6 +21,7 @@ fixed_holes_mm = {}             # finger -> [x, y, z]: score an existing hole in
 
 [constraints]
 min_hole_spacing_mm = 18.0
+max_hole_spacing_mm = 40.0     # neighbouring holes at most this far apart (finger spread)
 friction = 0.5                  # skin on PLA, for the hold check
 
 [weights]
@@ -31,5 +32,6 @@ mouth = 10.0                    # per unit of mouthpiece-axis mismatch with the 
 comfort = 5.0                   # per full joint range away from the rest pose (arm and hand)
 
 [search]
-starts = 24
+layouts = 96                    # hole layouts sampled and scored
+polish = 4                      # best holding layouts then let free to slide
 seed = 0

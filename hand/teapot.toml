@@ -20,6 +20,7 @@ fixed_holes_mm = {}
 
 [constraints]
 min_hole_spacing_mm = 18.0
+max_hole_spacing_mm = 40.0
 friction = 0.5
 
 [weights]
@@ -30,5 +31,6 @@ mouth = 10.0
 comfort = 5.0
 
 [search]
-starts = 24
+layouts = 96
+polish = 4
 seed = 0

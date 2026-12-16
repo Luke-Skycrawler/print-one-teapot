@@ -2,21 +2,25 @@
 
 Usage: python hand/placement.py hand/teapot.toml
 
-The arm hangs from its fixed shoulder (hand_model.write_mjcf(..., "arm")) and the instrument's lip point sits at
-the lips; the solver chooses the instrument's orientation and every arm and finger joint. Each hole finger's pad
-and each grip contact (thumb pad, palm) must rest on the instrument and face it, the arm and hand must stay out
-of the instrument and the head, the instrument must stay out of the head, the mouthpiece must point into the
-mouth, and the joints are pulled toward the saved rest pose (arm included). A hole goes where its finger pad
-touches, unless the setup pins it with fixed_holes_mm, which scores an existing layout instead. Random starts are solved with scipy least_squares; the lowest-cost pose that passes the hold check
-wins. The hold check asks whether forces at the contacts and the lips, inside friction cones, can balance the
-instrument's weight.
+Placement first: hole layouts are sampled on the allowed surface (holes ordered away from the lip point, index
+first; neighbours between min_hole_spacing_mm and max_hole_spacing_mm apart). Each layout is scored by the
+comfiest pose that covers it: the arm hangs from its fixed shoulder (hand_model.write_mjcf(..., "arm")), the
+instrument's lip point sits at the lips, and scipy least_squares chooses the instrument's orientation and every
+arm and finger joint so that each hole pad sits on its hole, the grip contacts (thumb pad, palm) rest on the
+surface, everything faces the surface, the arm and hand stay out of the instrument and the head, the instrument
+stays out of the head, the mouthpiece points into the mouth, and the joints stay near the saved rest pose. The
+best few layouts that pass the hold check are then let free to slide their holes. Lowest cost among holding
+poses wins. The hold check asks whether forces at the contacts and the lips, inside friction cones, can balance
+the instrument's weight. fixed_holes_mm scores one given layout instead.
 
 Contacts may land anywhere on the outer surface except near the lip point. A per-sample `allowed` mask is
 where painted constraints will plug in.
 
 Writes outputs/<setup>_placement.json (holes in the instrument frame) and outputs/<setup>_placement.xml (body
-frame, z up; load its "placed" key in python -m mujoco.viewer), then opens the result in the viewer.
+frame, z up; load its "placed" key in python -m mujoco.viewer), then opens the result in the viewer. The JSON's
+"considered" lists every scored layout; the viewer marks each of their holes as a flat yellow disc.
 """
+from concurrent.futures import ProcessPoolExecutor
 from itertools import combinations
 from pathlib import Path
 import json
@@ -51,17 +55,19 @@ def _rotate_x(deg):
     return Rotation.from_euler("x", deg, degrees=True)
 
 
-def place(setup_path):
-    """Solve the arm and hand pose, the instrument's tilt and the hole positions for a placement setup TOML.
+def build(setup_path):
+    """Load a placement setup and build its problem.
 
     Everything is posed in the body frame of hand_model.write_mjcf(..., "arm"): origin at the lips, x forward,
     y to the player's left, z up, gravity -z. The instrument's lip point sits at the lips; its orientation is
-    solved, with the mouthpiece axis pulled toward -x (into the mouth).
+    solved, with the mouthpiece axis pulled toward -x (into the mouth). x = [instrument rotation vector,
+    non-DIP joint angles]. pinned = (hole points, surface normals) in the instrument frame, or None to let
+    each hole go where its pad lands.
 
     Returns:
-        dict: "holes" and "grip" ({name: {"center_mm", "normal"}} in the instrument frame), "hold"
-        ({"feasible", "grip_force_N", "contact_force_N"}), "cost", "qpos" (arm model), "instrument_quat"
-        (w, x, y, z; instrument frame -> body frame), "lip_point_mm" and "hand" (load_hand output).
+        dict: "solve" (x0, pinned, weight stages -> (cost, holds, x)), "contact_state" (x, pinned -> pads,
+        pad directions, surface points, surface normals), "hold" (x, pinned -> hold report), "layout_jobs"
+        (solve arguments for each layout to score), and "data", "names", "lip", "hand".
     """
     setup_path = Path(setup_path)
     setup = tomllib.loads(setup_path.read_text())
@@ -132,10 +138,7 @@ def place(setup_path):
     dips = [(model.joint(f"{f}_dip_flex").qposadr[0], model.joint(f"{f}_pip_flex").qposadr[0],
              hand["digits"][f]["dip_pip_ratio"]) for f in FINGERS]
     names = hand_cfg["holes"] + hand_cfg["grip"]
-    pinned_rows = [names.index(n) for n in hand_cfg["fixed_holes_mm"]]
-    pinned_points = np.array(list(hand_cfg["fixed_holes_mm"].values()), float).reshape(-1, 3)
-    pinned_normals = surface_normal(pinned_points)
-    pinned_points -= signed_distance(pinned_points)[:, None] * pinned_normals
+    n_holes = len(hand_cfg["holes"])
     sites = np.array([model.site(n if n == "palm" else f"{n}_pad").id for n in names])
     optional_sites = np.setdiff1d(np.arange(model.nsite), sites)
     capsules = np.where(model.geom_type == mujoco.mjtGeom.mjGEOM_CAPSULE)[0]
@@ -149,28 +152,28 @@ def place(setup_path):
         mujoco.mj_kinematics(model, data)
         return Rotation.from_rotvec(x[:3]).as_matrix()
 
-    def contact_state(x):
-        """Contacts in the instrument frame: pads, pad directions, their surface points and surface normals."""
+    def contact_state(x, pinned):
         rotation = pose(x)
         pads, pad_normals = skin(sites, rotation)
         surface_normals = surface_normal(pads)
         targets = pads - signed_distance(pads)[:, None] * surface_normals
-        targets[pinned_rows], surface_normals[pinned_rows] = pinned_points, pinned_normals
+        if pinned is not None:
+            targets[:n_holes], surface_normals[:n_holes] = pinned
         return pads, pad_normals, targets, surface_normals
 
     def skin(site_ids, rotation):
         """Sites and their outward skin directions, in the instrument frame."""
         return data.site_xpos[site_ids] * 1000 @ rotation + lip, data.site_xmat[site_ids].reshape(-1, 3, 3)[:, :, 2] @ rotation
 
-    def residuals(x, w):
-        pads, pad_normals, targets, target_normals = contact_state(x)
+    def residuals(x, w, pinned):
+        pads, pad_normals, targets, target_normals = contact_state(x, pinned)
         rotation = Rotation.from_rotvec(x[:3]).as_matrix()
         axes = data.geom_xmat[capsules].reshape(-1, 3, 3)[:, :, 2]
         body = (data.geom_xpos[capsules, None] * 1000 + CAPSULE_POINTS[None, :, None] * (model.geom_size[capsules, 1, None, None] * 1000) * axes[:, None]).reshape(-1, 3)
         overlap = np.maximum(0, radii - SKIN_MM - signed_distance(body @ rotation + lip))
         head = np.maximum(0, mouth["head_radius_mm"] + radii - np.linalg.norm(body - head_center, axis=1))
         instrument_in_head = np.maximum(0, mouth["head_radius_mm"] - np.linalg.norm(near_head @ rotation.T - head_center, axis=1))
-        holes = pads[:len(hand_cfg["holes"])]
+        holes = pads[:n_holes]
         crowding = [max(0.0, cons["min_hole_spacing_mm"] - np.linalg.norm(p - q)) for p, q in combinations(holes, 2)]
         outside_allowed = np.maximum(0, allowed_tree.query(targets)[0] - SAMPLE_MM)
         return np.concatenate([w["contact"] * (pads - targets).ravel(), w["contact"] * outside_allowed,
@@ -179,10 +182,10 @@ def place(setup_path):
                                w["mouth"] * (rotation @ axis - [-1, 0, 0]), w["contact"] * np.array(crowding),
                                w["comfort"] * (x[3:] - rest) / (q_hi - q_lo)])
 
-    def hold(x):
+    def hold(x, pinned):
         """Can the contacts hold the instrument still? Uses the named contacts, the lips, and every other skin site
         that touches the surface (within SKIN_MM, facing it)."""
-        _, _, targets, target_normals = contact_state(x)
+        _, _, targets, target_normals = contact_state(x, pinned)
         points, outward = skin(optional_sites, Rotation.from_rotvec(x[:3]).as_matrix())
         distance, normals = signed_distance(points), surface_normal(points)
         touching = (distance < SKIN_MM) & ((outward * normals).sum(1) < 0)
@@ -203,26 +206,92 @@ def place(setup_path):
         return {"feasible": lp.status == 0, "grip_force_N": float(forces.sum()),
                 "contact_force_N": dict(zip(names + touch_names + ["lips"], forces.round(3).tolist()))}
 
-    into_mouth = Rotation.align_vectors([[-1, 0, 0]], [axis])[0]
-    solutions = []
-    starts = setup["search"]["starts"]
-    for start in range(starts):
-        roll = Rotation.from_rotvec([rng.uniform(-np.pi, np.pi), 0, 0])
-        x0 = np.r_[(roll * into_mouth).as_rotvec(), np.clip(rest, q_lo + 1e-6, q_hi - 1e-6)]
-        for weights in (dict(w, normal=0.0, comfort=w["comfort"] * REACH_COMFORT), w):
-            fit = least_squares(residuals, x0, bounds=(np.r_[np.full(3, -np.inf), q_lo], np.r_[np.full(3, np.inf), q_hi]),
-                                x_scale=1.0, max_nfev=400, args=(weights,))
-            x0 = fit.x
-        holds = hold(fit.x)["feasible"]
-        solutions.append((not holds, fit.cost, fit.x))
-        print(f"start {start + 1}/{starts}: cost {fit.cost:.1f}, {'holds' if holds else 'does not hold'}", flush=True)
-    _, cost, x = min(solutions, key=lambda s: s[:2])
+    bounds = (np.r_[np.full(3, -np.inf), q_lo], np.r_[np.full(3, np.inf), q_hi])
 
-    pads, _, targets, target_normals = contact_state(x)
+    def solve(x0, pinned, stages):
+        for weights in stages:
+            fit = least_squares(residuals, x0, bounds=bounds, x_scale=1.0, max_nfev=400, args=(weights, pinned))
+            x0 = fit.x
+        return fit.cost, hold(fit.x, pinned)["feasible"], fit.x
+
+    if hand_cfg["fixed_holes_mm"]:
+        layouts = [np.array([hand_cfg["fixed_holes_mm"][n] for n in hand_cfg["holes"]], float)]
+    else:
+        candidates = points[allowed]
+        from_lip = np.linalg.norm(candidates - lip, axis=1)
+        tree = cKDTree(candidates)
+        layouts = []
+        while len(layouts) < setup["search"]["layouts"]:
+            chain = [rng.integers(len(candidates))]
+            for _ in range(n_holes - 1):
+                near = [i for i in tree.query_ball_point(candidates[chain[-1]], cons["max_hole_spacing_mm"]) if from_lip[i] > from_lip[chain[-1]]]
+                if not near:
+                    break
+                chain.append(rng.choice(near))
+            layout = candidates[chain]
+            if len(chain) == n_holes and all(np.linalg.norm(p - q) >= cons["min_hole_spacing_mm"] for p, q in combinations(layout, 2)):
+                layouts.append(layout)
+
+    pose(np.r_[np.zeros(3), rest])
+    rest_pads = data.site_xpos[sites[:n_holes]] * 1000
+    into_mouth = Rotation.align_vectors([[-1, 0, 0]], [axis])[0]
+    rolls = [Rotation.from_rotvec([angle, 0, 0]) * into_mouth for angle in np.linspace(-np.pi, np.pi, 72, endpoint=False)]
+    reach = dict(w, normal=0.0, comfort=w["comfort"] * REACH_COMFORT)
+    layout_jobs = []
+    for layout in layouts:
+        hole_normals = surface_normal(layout)
+        holes = layout - signed_distance(layout)[:, None] * hole_normals
+        facing = min(rolls, key=lambda r: np.linalg.norm(r.apply(holes - lip) - rest_pads))
+        layout_jobs.append((np.r_[facing.as_rotvec(), np.clip(rest, q_lo + 1e-6, q_hi - 1e-6)], (holes, hole_normals), [reach, w]))
+    return {"solve": solve, "contact_state": contact_state, "hold": hold, "layout_jobs": layout_jobs,
+            "data": data, "names": names, "lip": lip, "hand": hand}
+
+
+_worker_problem = None
+
+
+def _start_worker(setup_path):
+    global _worker_problem
+    _worker_problem = build(setup_path)
+
+
+def _solve_in_worker(job):
+    return _worker_problem["solve"](*job)
+
+
+def place(setup_path):
+    """Score every sampled hole layout (or the setup's fixed_holes_mm) by the comfiest pose that covers it, then
+    let the best few holding layouts move freely. Layouts are solved in parallel processes.
+
+    Returns:
+        dict: "holes" and "grip" ({name: {"center_mm", "normal"}} in the instrument frame), "hold"
+        ({"feasible", "grip_force_N", "contact_force_N"}), "cost", "qpos" (arm model), "instrument_quat"
+        (w, x, y, z; instrument frame -> body frame), "lip_point_mm", "considered" (one entry per scored
+        layout: "holes_mm", "normals", "cost", "holds") and "hand" (load_hand output).
+    """
+    setup = tomllib.loads(Path(setup_path).read_text())
+    problem = build(setup_path)
+    jobs = problem["layout_jobs"]
+    with ProcessPoolExecutor(initializer=_start_worker, initargs=(str(setup_path),)) as pool:
+        scored = []
+        for i, solved in enumerate(pool.map(_solve_in_worker, jobs)):
+            scored.append((*solved, jobs[i][1]))
+            print(f"layout {i + 1}/{len(jobs)}: cost {solved[0]:.1f}, {'holds' if solved[1] else 'does not hold'}", flush=True)
+        best = sorted(scored, key=lambda s: (not s[1], s[0]))[:0 if setup["hand"]["fixed_holes_mm"] else setup["search"]["polish"]]
+        polished = list(pool.map(_solve_in_worker, [(x, None, [setup["weights"]]) for _, _, x, _ in best]))
+    for cost, holds, _ in polished:
+        print(f"polished: cost {cost:.1f}, {'holds' if holds else 'does not hold'}", flush=True)
+    cost, holds, x, pinned = min([*scored, *[(*s, None) for s in polished]], key=lambda s: (not s[1], s[0]))
+
+    names, data = problem["names"], problem["data"]
+    _, _, targets, target_normals = problem["contact_state"](x, pinned)
     contacts = {n: {"center_mm": t.round(2).tolist(), "normal": nrm.round(4).tolist()} for n, t, nrm in zip(names, targets, target_normals)}
-    return {"holes": {n: contacts[n] for n in hand_cfg["holes"]}, "grip": {n: contacts[n] for n in hand_cfg["grip"]},
-            "hold": hold(x), "cost": float(cost), "qpos": data.qpos.tolist(),
-            "instrument_quat": Rotation.from_rotvec(x[:3]).as_quat(scalar_first=True).tolist(), "lip_point_mm": lip.tolist(), "hand": hand}
+    considered = [{"holes_mm": holes.round(2).tolist(), "normals": normals.round(4).tolist(), "cost": float(c), "holds": bool(h)}
+                  for c, h, _, (holes, normals) in scored]
+    return {"holes": {n: contacts[n] for n in setup["hand"]["holes"]}, "grip": {n: contacts[n] for n in setup["hand"]["grip"]},
+            "hold": problem["hold"](x, pinned), "cost": float(cost), "qpos": data.qpos.tolist(),
+            "instrument_quat": Rotation.from_rotvec(x[:3]).as_quat(scalar_first=True).tolist(),
+            "lip_point_mm": problem["lip"].tolist(), "considered": considered, "hand": problem["hand"]}
 
 
 if __name__ == "__main__":
@@ -249,6 +318,11 @@ if __name__ == "__main__":
         ET.SubElement(asset, "mesh", name=f"part{i}", file=str((setup_path.parent / part).resolve()), scale="0.001 0.001 0.001")
         ET.SubElement(world, "geom", type="mesh", mesh=f"part{i}", rgba="0.7 0.75 0.85 0.7", pos=metres(instrument.apply(-lip)),
                       quat=" ".join(f"{v:.6g}" for v in (instrument * _rotate_x(angle)).as_quat(scalar_first=True)))
+    marks = [(np.array(c), np.array(n)) for layout in result["considered"] for c, n in zip(layout["holes_mm"], layout["normals"])]
+    for i, (center, normal) in enumerate(marks):
+        ET.SubElement(world, "geom", name=f"considered{i}", type="cylinder", size="0.0012 0.0001", rgba="1 0.85 0 1",
+                      contype="0", conaffinity="0", pos=metres(instrument.apply(center + 0.3 * normal - lip)),
+                      zaxis=metres(instrument.apply(normal) * 1000))
     for name, hole in result["holes"].items():
         ET.SubElement(world, "site", name=f"hole_{name}", pos=metres(instrument.apply(np.array(hole["center_mm"]) - lip)),
                       size="0.004", rgba="0.1 0.8 0.2 1")

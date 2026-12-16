@@ -23,6 +23,7 @@ fixed_holes_mm = {}             # finger -> [x, y, z]: score an existing hole in
 min_hole_spacing_mm = 18.0
 max_hole_spacing_mm = 40.0     # neighbouring holes at most this far apart (finger spread)
 friction = 0.5                  # skin on PLA, for the hold check
+seal_force_N = 0.3              # how hard a covering finger presses to seal its hole (placeholder; measure it)
 
 [weights]
 contact = 3.0                   # per mm of gap between a contact and the surface

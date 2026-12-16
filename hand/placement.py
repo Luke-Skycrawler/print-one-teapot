@@ -10,9 +10,10 @@ arm and finger joint so that each hole pad sits on its hole, the grip contacts (
 surface, everything faces the surface, the arm and hand stay out of the instrument, the head and themselves
 (capsules of bodies that are not parent and child), the instrument stays out of the head, the mouthpiece points
 into the mouth, and the joints stay near the saved rest pose. The best few layouts that pass the hold check are
-then let free to slide their holes. Lowest cost among holding poses wins. The hold check asks whether forces at
-the hand contacts, inside friction cones, plus a frictionless push from the lips along the mouthpiece axis, can
-balance the instrument's weight. fixed_holes_mm scores one given layout instead.
+then let free to slide their holes. Lowest cost among holding poses wins. The hold check asks whether, for
+every fingering of the holes, the supports (thumb, palm and other touching skin, with friction; the lips, only
+along the mouthpiece axis) can balance the instrument's weight plus each covering finger's seal press.
+fixed_holes_mm scores one given layout instead.
 
 Contacts may land anywhere on the outer surface except near the lip point. A per-sample `allowed` mask is
 where painted constraints will plug in.
@@ -141,7 +142,8 @@ def build(setup_path):
     names = hand_cfg["holes"] + hand_cfg["grip"]
     n_holes = len(hand_cfg["holes"])
     sites = np.array([model.site(n if n == "palm" else f"{n}_pad").id for n in names])
-    optional_sites = np.setdiff1d(np.arange(model.nsite), sites)
+    hole_bodies = [i for i in range(model.nbody) if model.body(i).name.split("_")[0] in hand_cfg["holes"]]
+    support_sites = np.array([i for i in range(model.nsite) if i not in sites and model.site_bodyid[i] not in hole_bodies])
     capsules = np.where(model.geom_type == mujoco.mjtGeom.mjGEOM_CAPSULE)[0]
     radii = np.repeat(model.geom_size[capsules, 0] * 1000, len(CAPSULE_POINTS))
     body_of, parent = model.geom_bodyid[capsules], model.body_parentid
@@ -196,30 +198,48 @@ def build(setup_path):
                                w["comfort"] * (x[3:] - rest) / (q_hi - q_lo)])
 
     def hold(x, pinned):
-        """Can the contacts hold the instrument still? Uses the named contacts, every other skin site that touches
-        the surface (within SKIN_MM, facing it), and the lips, which only push along the mouthpiece axis (no
-        friction), so the hand carries the weight."""
+        """Can the hand hold the instrument still under every fingering?
+
+        Each hole finger is a load, not a support: a covering finger presses seal_force_N straight into its hole
+        (no friction), a lifted one does nothing, and no part of a hole finger ever helps hold. The supports are
+        the grip contacts, every other skin site that touches the surface (within SKIN_MM, facing it), both
+        with friction cones, and the lips, which only push along the mouthpiece axis.
+
+        Returns:
+            dict: "feasible" (every fingering holds), "grip_force_N" (largest total support force over the
+            fingerings) and "fingerings" ({"index+middle", ..., "none": {"feasible", "grip_force_N",
+            "contact_force_N"}}).
+        """
         _, _, targets, target_normals = contact_state(x, pinned)
-        points, outward = skin(optional_sites, Rotation.from_rotvec(x[:3]).as_matrix())
+        rotation = Rotation.from_rotvec(x[:3]).as_matrix()
+        points, outward = skin(support_sites, rotation)
         distance, normals = signed_distance(points), surface_normal(points)
         touching = (distance < SKIN_MM) & ((outward * normals).sum(1) < 0)
-        touch_names = [model.site(i).name for i in optional_sites[touching]]
-        targets = np.r_[targets, points[touching] - distance[touching, None] * normals[touching]]
-        target_normals = np.r_[target_normals, normals[touching]]
-        gravity = Rotation.from_rotvec(x[:3]).inv().apply([0, 0, -weight_n])
-        contact_points, inward = np.r_[targets, lip[None]], -np.r_[target_normals, axis[None]]
+        support_names = hand_cfg["grip"] + [model.site(i).name for i in support_sites[touching]] + ["lips"]
+        contact_points = np.r_[targets[n_holes:], points[touching] - distance[touching, None] * normals[touching], lip[None]]
+        inward = -np.r_[target_normals[n_holes:], normals[touching], axis[None]]
+        friction = [cons["friction"]] * (len(contact_points) - 1) + [0.0]
         columns = []
-        friction = [cons["friction"]] * len(targets) + [0.0]
         for p, n, mu in zip(contact_points, inward, friction):
             t1 = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
             t1 /= np.linalg.norm(t1)
             t2 = np.cross(n, t1)
             for edge in (n + mu * t for t in (t1, -t1, t2, -t2)):
                 columns.append(np.r_[edge, np.cross(p - com, edge) / 100])
-        lp = linprog(np.ones(len(columns)), A_eq=np.array(columns).T, b_eq=np.r_[-gravity, 0, 0, 0], bounds=(0, None))
-        forces = lp.x.reshape(-1, 4).sum(1) if lp.status == 0 else np.full(len(contact_points), np.nan)
-        return {"feasible": lp.status == 0, "grip_force_N": float(forces.sum()),
-                "contact_force_N": dict(zip(names + touch_names + ["lips"], forces.round(3).tolist()))}
+        gravity = rotation.T @ [0, 0, -weight_n]
+        presses = -cons["seal_force_N"] * target_normals[:n_holes]
+        fingerings = {}
+        for count in range(n_holes, -1, -1):
+            for pressed in combinations(range(n_holes), count):
+                load = np.r_[gravity + presses[list(pressed)].sum(0),
+                             sum(np.cross(targets[i] - com, presses[i]) for i in pressed) / 100 if pressed else np.zeros(3)]
+                lp = linprog(np.ones(len(columns)), A_eq=np.array(columns).T, b_eq=-load, bounds=(0, None))
+                forces = lp.x.reshape(-1, 4).sum(1) if lp.status == 0 else np.full(len(contact_points), np.nan)
+                fingerings["+".join(hand_cfg["holes"][i] for i in pressed) or "none"] = {
+                    "feasible": lp.status == 0, "grip_force_N": float(forces.sum()),
+                    "contact_force_N": dict(zip(support_names, forces.round(3).tolist()))}
+        return {"feasible": all(f["feasible"] for f in fingerings.values()),
+                "grip_force_N": max(f["grip_force_N"] for f in fingerings.values()), "fingerings": fingerings}
 
     bounds = (np.r_[np.full(3, -np.inf), q_lo], np.r_[np.full(3, np.inf), q_hi])
 

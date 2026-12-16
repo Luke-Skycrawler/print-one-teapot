@@ -10,6 +10,7 @@
     <light pos="0 0 0.5" dir="0 0 -1" />
     <body name="wrist">
       <freejoint name="wrist_free" />
+      <site name="palm" size="0.01" pos="0.040975 0 -0.0085" />
       <geom name="index_metacarpal" fromto="0 0 0 0.0787 0.0204 0" size="0.008" />
       <body name="index_proximal" pos="0.0787 0.0204 0" quat="0.999981 0 0 -0.00610861">
         <joint name="index_mcp_abd" axis="0 0 1" range="-19.1 4.9" />
@@ -57,7 +58,7 @@
       </body>
       <geom name="little_metacarpal" fromto="0 0 0 0.0576 -0.0309 0" size="0.006875" />
       <body name="little_proximal" pos="0.0576 -0.0309 0" quat="0.992224 0 0 -0.124467">
-        <joint name="little_mcp_abd" axis="0 0 1" range="-19.1 4.9" />
+        <joint name="little_mcp_abd" axis="0 0 1" range="-19.1 15.1" />
         <joint name="little_mcp_flex" axis="0 1 0" range="-7.9 79.7" />
         <geom fromto="0 0 0 0.0406667 0 0" size="0.006875" />
         <body name="little_middle" pos="0.0406667 0 0">

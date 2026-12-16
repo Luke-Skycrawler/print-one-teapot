@@ -57,6 +57,17 @@ ring = { contact_diameter_mm = [], center_from_tip_mm = [] }
 little = { contact_diameter_mm = [], center_from_tip_mm = [] }
 thumb = { contact_diameter_mm = [], center_from_tip_mm = [] }
 
+# Arm, measured with the arm hanging. Body frame in mm: origin at the lips, x forward out of the mouth,
+# y to the player's left, z up.
+[arm]
+shoulder_from_neck_mm = []     # neck centre line to the shoulder joint
+shoulder_below_lips_mm = []    # vertical drop from the lips to the shoulder joints
+shoulder_behind_lips_mm = []   # how far the shoulder joints sit behind the lips
+upper_arm_mm = []             # shoulder joint to elbow
+forearm_mm = []               # elbow to the wrist crease
+upper_arm_radius_mm = []
+forearm_radius_mm = []
+
 # Active range of motion as [min, max] in degrees, from side photos at full straighten and full bend.
 # Flexion is positive, extension negative. Abduction is positive toward the thumb.
 [range_of_motion]
@@ -65,6 +76,13 @@ middle = { mcp_flex = [], mcp_abd = [], pip_flex = [], dip_flex = [] }
 ring = { mcp_flex = [], mcp_abd = [], pip_flex = [], dip_flex = [] }
 little = { mcp_flex = [], mcp_abd = [], pip_flex = [], dip_flex = [] }
 thumb = { cmc_flex = [], cmc_abd = [], mcp_flex = [], ip_flex = [] }
+
+# Arm: literature normal values until measured (AAOS; some tables give wrist 60/60 and ulnar deviation 20).
+# At zero the arm hangs straight down, palm facing the thigh, thumb forward. Shoulder flexion raises the arm
+# forward, abduction raises it sideways, rotation is positive inward. Elbow flexion bends the forearm forward.
+# Pronation is positive (palm turns back). Wrist flexion bends toward the palm, deviation is positive toward
+# the thumb.
+arm = { shoulder_flex = [-60, 180], shoulder_abd = [-30, 180], shoulder_rot = [-90, 70], elbow_flex = [0, 150], forearm_pron = [-80, 80], wrist_flex = [-70, 80], wrist_dev = [-30, 20] }
 
 # DIP-PIP coupling: side photos of one finger at 6-8 bend levels, each sample is [pip_deg, dip_deg].
 # The loader fits dip = ratio * pip; leave empty to use the literature ratio.
@@ -81,8 +99,4 @@ middle = { mcp_flex = [], mcp_abd = [], pip_flex = [] }
 ring = { mcp_flex = [], mcp_abd = [], pip_flex = [] }
 little = { mcp_flex = [], mcp_abd = [], pip_flex = [] }
 thumb = { cmc_flex = [], cmc_abd = [], mcp_flex = [], ip_flex = [] }
-
-# Playing posture: hold the test bottle at your lips as if playing, comfortably.
-# Distance from the lips to the wrist-crease midpoint of this hand; take a comfortable min and max.
-[playing_posture]
-lips_to_wrist_mm = []           # [min, max]
+arm = { shoulder_flex = [], shoulder_abd = [], shoulder_rot = [], elbow_flex = [], forearm_pron = [], wrist_flex = [], wrist_dev = [] }

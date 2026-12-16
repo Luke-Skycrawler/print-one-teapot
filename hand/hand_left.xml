@@ -9,6 +9,7 @@
   <worldbody>
     <light pos="0 0 0.5" dir="0 0 -1" />
     <body name="wrist">
+      <site name="palm" size="0.01" pos="0.0429 0 -0.0085" />
       <geom name="index_metacarpal" fromto="0 0 0 0.0795 -0.0216 0" size="0.008" />
       <body name="index_proximal" pos="0.0795 -0.0216 0" quat="0.998135 0 0 -0.0610485">
         <joint name="index_mcp_abd" axis="0 0 -1" range="-19.1 4.9" />
@@ -56,7 +57,7 @@
       </body>
       <geom name="little_metacarpal" fromto="0 0 0 0.0617 0.0299 0" size="0.006875" />
       <body name="little_proximal" pos="0.0617 0.0299 0" quat="0.996637 0 0 0.0819385">
-        <joint name="little_mcp_abd" axis="0 0 -1" range="-19.1 4.9" />
+        <joint name="little_mcp_abd" axis="0 0 -1" range="-19.1 15.1" />
         <joint name="little_mcp_flex" axis="0 1 0" range="-7.9 79.7" />
         <geom fromto="0 0 0 0.042 0 0" size="0.006875" />
         <body name="little_middle" pos="0.042 0 0">
@@ -93,6 +94,6 @@
     <joint joint1="little_dip_flex" joint2="little_pip_flex" polycoef="0 0.762009 0 0 0" />
   </equality>
   <keyframe>
-    <key name="rest" qpos="-0.115192 0.434587 0.5044 0.384358 0 0.434587 0.5044 0.384358 0.0314159 0.434587 0.5044 0.384358 0.23911 0.434587 0.5044 0.384358 0.179769 0.870919 0.322886 0.148353" />
+    <key name="rest" qpos="-0.0418879 0.434587 0.5044 0.384358 0 0.434587 0.5044 0.384358 0.0174533 0.434587 0.5044 0.384358 0.263545 0.434587 0.5044 0.384358 0.122173 0.870919 0.322886 0.148353" />
   </keyframe>
 </mujoco>

@@ -58,14 +58,32 @@ ring = { contact_diameter_mm = [6.7], center_from_tip_mm = [4.0] }
 little = { contact_diameter_mm = [6.7], center_from_tip_mm = [3.9] }
 thumb = { contact_diameter_mm = [10.7], center_from_tip_mm = [8.0] }
 
+# Arm, measured with the arm hanging. Body frame in mm: origin at the lips, x forward out of the mouth,
+# y to the player's left, z up.
+[arm]
+shoulder_from_neck_mm = [127]     # neck centre line to the shoulder joint
+shoulder_below_lips_mm = [230]    # placeholder, not measured
+shoulder_behind_lips_mm = [90]   # placeholder, not measured
+upper_arm_mm = [229]             # shoulder joint to elbow
+forearm_mm = [203]               # elbow to the wrist crease
+upper_arm_radius_mm = [40]        # placeholder, not measured
+forearm_radius_mm = [30]          # placeholder, not measured
+
 # Active range of motion as [min, max] in degrees, from side photos at full straighten and full bend.
 # Flexion is positive, extension negative. Abduction is positive toward the thumb.
 [range_of_motion]
 index = { mcp_flex = [-7.9, 79.7], mcp_abd = [-19.1, 4.9], pip_flex = [-24.4, 99.5], dip_flex = [5.1, 72.4] }
 middle = { mcp_flex = [-7.9, 79.7], mcp_abd = [-19.1, 4.9], pip_flex = [-24.4, 99.5], dip_flex = [5.1, 72.4] }
 ring = { mcp_flex = [-7.9, 79.7], mcp_abd = [-19.1, 4.9], pip_flex = [-24.4, 99.5], dip_flex = [5.1, 72.4] }
-little = { mcp_flex = [-7.9, 79.7], mcp_abd = [-19.1, 4.9], pip_flex = [-24.4, 99.5], dip_flex = [5.1, 72.4] }
+little = { mcp_flex = [-7.9, 79.7], mcp_abd = [-19.1, 15.1], pip_flex = [-24.4, 99.5], dip_flex = [5.1, 72.4] }   # mcp_abd max raised to the measured rest spread
 thumb = { cmc_flex = [-8.9, 29.3], cmc_abd = [0.0, 50.0], mcp_flex = [-19.8, 47.1], ip_flex = [-34.0, 81.0] }   # cmc_abd max raised to the rest value (two-view); re-measure
+
+# Arm: literature normal values until measured (AAOS; some tables give wrist 60/60 and ulnar deviation 20).
+# At zero the arm hangs straight down, palm facing the thigh, thumb forward. Shoulder flexion raises the arm
+# forward, abduction raises it sideways, rotation is positive inward. Elbow flexion bends the forearm forward.
+# Pronation is positive (palm turns back). Wrist flexion bends toward the palm, deviation is positive toward
+# the thumb.
+arm = { shoulder_flex = [-60, 180], shoulder_abd = [-30, 180], shoulder_rot = [-90, 70], elbow_flex = [0, 150], forearm_pron = [-80, 80], wrist_flex = [-70, 80], wrist_dev = [-30, 20] }
 
 # DIP-PIP coupling: side photos of one finger at 6-8 bend levels, each sample is [pip_deg, dip_deg].
 # The loader fits dip = ratio * pip; leave empty to use the literature ratio.
@@ -81,8 +99,4 @@ middle = { mcp_flex = [24.9], mcp_abd = [0.0], pip_flex = [28.9] }
 ring = { mcp_flex = [24.9], mcp_abd = [1.0], pip_flex = [28.9] }
 little = { mcp_flex = [24.9], mcp_abd = [15.1], pip_flex = [28.9] }
 thumb = { cmc_flex = [7.0], cmc_abd = [49.9], mcp_flex = [18.5], ip_flex = [8.5] }
-
-# Playing posture: hold the test bottle at your lips as if playing, comfortably.
-# Distance from the lips to the wrist-crease midpoint of this hand; take a comfortable min and max.
-[playing_posture]
-lips_to_wrist_mm = [200, 200]   # [min, max]; placeholder (hand length 170 + 30), not measured
+arm = { shoulder_flex = [45.7], shoulder_abd = [2.7], shoulder_rot = [3.8], elbow_flex = [130.2], forearm_pron = [-7.8], wrist_flex = [0.0], wrist_dev = [0.0] }

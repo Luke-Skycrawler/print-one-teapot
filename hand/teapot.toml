@@ -22,6 +22,8 @@ fixed_holes_mm = {}
 min_hole_spacing_mm = 18.0
 max_hole_spacing_mm = 40.0
 friction = 0.5
+contact_tolerance_mm = 2.0
+contact_tolerance_deg = 30.0
 seal_force_N = 0.3
 
 [weights]

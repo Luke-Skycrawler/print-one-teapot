@@ -23,6 +23,8 @@ fixed_holes_mm = {}             # finger -> [x, y, z]: score an existing hole in
 min_hole_spacing_mm = 18.0
 max_hole_spacing_mm = 40.0     # neighbouring holes at most this far apart (finger spread)
 friction = 0.5                  # skin on PLA, for the hold check
+contact_tolerance_mm = 2.0       # a pad counts as on its hole, and skin as touching, within this distance
+contact_tolerance_deg = 30.0     # ... and facing the surface within this angle
 seal_force_N = 0.3              # how hard a covering finger presses to seal its hole (placeholder; measure it)
 
 [weights]

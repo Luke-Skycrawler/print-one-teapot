@@ -11,8 +11,10 @@ surface, everything faces the surface, the arm and hand stay out of the instrume
 (capsules of bodies that are not parent and child), the instrument stays out of the head, the mouthpiece points
 into the mouth, the supports hold the instrument under every fingering (see hold; in the score, the leftover
 force and torque of a non-negative least-squares fit of the support pushes, where distant supports cost more
-and every newton costs a little), and the joints stay near the saved rest pose. The best few layouts that pass the hold check are
-then let free to slide their holes. Lowest cost among holding poses wins. The hold check asks whether, for
+and every newton costs a little), and the joints stay near the saved rest pose. The best few layouts are then
+let free to slide their holes. A pose is valid only if every hole pad is on its hole within a tolerance band
+(contact_tolerance_mm, contact_tolerance_deg); valid holding poses win over valid non-holding ones, which win
+over invalid ones, and the lowest cost wins within each. The hold check asks whether, for
 every fingering of the holes, the supports (thumb, palm and other touching skin, with friction; the lips, only
 along the mouthpiece axis) can balance the instrument's weight plus each covering finger's seal press.
 fixed_holes_mm scores one given layout instead.
@@ -54,6 +56,7 @@ GRAVITY_N_PER_KG = 9.81
 SMOOTH_VOXELS = 1.0                 # Gaussian blur of the signed distance, so the solver sees a smooth surface
 SUPPORT_FADE_MM = 10.0              # a support counts less the farther past SKIN_MM it is from the surface, none past this
 SUPPORT_EFFORT = 0.2                # cost of support force relative to unbalanced load, so cradles beat squeezes
+STATUSES = ["holds", "does not hold", "pads off holes"]   # solve outcomes, best first
 REACH_COMFORT = 0.1                 # comfort weight scale while first pulling the contacts onto the surface
 
 
@@ -71,7 +74,7 @@ def build(setup_path):
     each hole go where its pad lands.
 
     Returns:
-        dict: "solve" (x0, pinned, weight stages -> (cost, holds, x)), "contact_state" (x, pinned -> pads,
+        dict: "solve" (x0, pinned, weight stages -> (cost, status, x), status one of STATUSES), "contact_state" (x, pinned -> pads,
         pad directions, surface points, surface normals), "hold" (x, pinned -> hold report), "layout_jobs"
         (solve arguments for each layout to score), and "data", "names", "lip", "hand".
     """
@@ -148,6 +151,7 @@ def build(setup_path):
     sites = np.array([model.site(n if n == "palm" else f"{n}_pad").id for n in names])
     hole_bodies = [i for i in range(model.nbody) if model.body(i).name.split("_")[0] in hand_cfg["holes"]]
     support_sites = np.array([i for i in range(model.nsite) if i not in sites and model.site_bodyid[i] not in hole_bodies])
+    hold_sites = np.r_[sites[n_holes:], support_sites]
     capsules = np.where(model.geom_type == mujoco.mjtGeom.mjGEOM_CAPSULE)[0]
     radii = np.repeat(model.geom_size[capsules, 0] * 1000, len(CAPSULE_POINTS))
     body_of, parent = model.geom_bodyid[capsules], model.body_parentid
@@ -235,26 +239,31 @@ def build(setup_path):
                                w["support"] * np.array(support), w["comfort"] * (x[3:] - rest) / (q_hi - q_lo)])
 
     def hold(x, pinned):
-        """Can the hand hold the instrument still under every fingering?
+        """Is the pose valid, and can the hand then hold the instrument still under every fingering?
 
-        Each hole finger is a load, not a support: a covering finger presses seal_force_N straight into its hole
-        (no friction), a lifted one does nothing, and no part of a hole finger ever helps hold. The supports are
-        the grip contacts, every other skin site that touches the surface (within SKIN_MM, facing it), both
-        with friction cones, and the lips, which only push along the mouthpiece axis.
+        Valid: every hole finger pad is within contact_tolerance_mm of its hole and faces into it within
+        contact_tolerance_deg. Each hole finger is a load, not a support: a covering finger presses
+        seal_force_N straight into its hole (no friction), a lifted one does nothing, and no part of a hole finger
+        ever helps hold. The supports are the skin sites (thumb pad, palm and the rest) that touch the surface
+        within the same tolerance band, with friction cones, and the lips, which only push along the mouthpiece
+        axis.
 
         Returns:
-            dict: "feasible" (every fingering holds), "grip_force_N" (largest total support force over the
-            fingerings) and "fingerings" ({"index+middle", ..., "none": {"feasible", "grip_force_N",
-            "contact_force_N"}}).
+            dict: "valid", "feasible" (valid and every fingering holds), "hole_contacts" ({finger: {"gap_mm",
+            "facing_deg"}}), "grip_force_N" (largest total support force over the fingerings) and "fingerings"
+            ({"index+middle", ..., "none": {"feasible", "grip_force_N", "contact_force_N"}}).
         """
-        _, _, targets, target_normals = contact_state(x, pinned)
+        pads, pad_normals, targets, target_normals = contact_state(x, pinned)
         rotation = Rotation.from_rotvec(x[:3]).as_matrix()
-        points, outward = skin(support_sites, rotation)
+        gap = np.linalg.norm(pads[:n_holes] - targets[:n_holes], axis=1)
+        facing = np.degrees(np.arccos(np.clip(-(pad_normals[:n_holes] * target_normals[:n_holes]).sum(1), -1, 1)))
+        valid = bool(np.all(gap <= cons["contact_tolerance_mm"]) and np.all(facing <= cons["contact_tolerance_deg"]))
+        points, outward = skin(hold_sites, rotation)
         distance, normals = signed_distance(points), surface_normal(points)
-        touching = (distance < SKIN_MM) & ((outward * normals).sum(1) < 0)
-        support_names = hand_cfg["grip"] + [model.site(i).name for i in support_sites[touching]] + ["lips"]
-        contact_points = np.r_[targets[n_holes:], points[touching] - distance[touching, None] * normals[touching], lip[None]]
-        inward = -np.r_[target_normals[n_holes:], normals[touching], axis[None]]
+        touching = (distance <= cons["contact_tolerance_mm"]) & (-(outward * normals).sum(1) >= np.cos(np.radians(cons["contact_tolerance_deg"])))
+        support_names = [model.site(i).name for i in hold_sites[touching]] + ["lips"]
+        contact_points = np.r_[points[touching] - distance[touching, None] * normals[touching], lip[None]]
+        inward = -np.r_[normals[touching], axis[None]]
         columns = wrench_columns(contact_points, inward, [cons["friction"]] * (len(contact_points) - 1) + [0.0])
         fingerings = {}
         for name, load in fingering_loads(rotation, targets, target_normals).items():
@@ -262,7 +271,9 @@ def build(setup_path):
             forces = lp.x.reshape(-1, 4).sum(1) if lp.status == 0 else np.full(len(contact_points), np.nan)
             fingerings[name] = {"feasible": lp.status == 0, "grip_force_N": float(forces.sum()),
                                 "contact_force_N": dict(zip(support_names, forces.round(3).tolist()))}
-        return {"feasible": all(f["feasible"] for f in fingerings.values()),
+        return {"valid": valid, "feasible": valid and all(f["feasible"] for f in fingerings.values()),
+                "hole_contacts": {n: {"gap_mm": round(float(g), 1), "facing_deg": round(float(f), 1)}
+                                  for n, g, f in zip(hand_cfg["holes"], gap, facing)},
                 "grip_force_N": max(f["grip_force_N"] for f in fingerings.values()), "fingerings": fingerings}
 
     bounds = (np.r_[np.full(3, -np.inf), q_lo], np.r_[np.full(3, np.inf), q_hi])
@@ -271,7 +282,8 @@ def build(setup_path):
         for weights in stages:
             fit = least_squares(residuals, x0, bounds=bounds, x_scale=1.0, max_nfev=400, args=(weights, pinned))
             x0 = fit.x
-        return fit.cost, hold(fit.x, pinned)["feasible"], fit.x
+        report = hold(fit.x, pinned)
+        return fit.cost, "holds" if report["feasible"] else "does not hold" if report["valid"] else "pads off holes", fit.x
 
     if hand_cfg["fixed_holes_mm"]:
         layouts = [np.array([hand_cfg["fixed_holes_mm"][n] for n in hand_cfg["holes"]], float)]
@@ -324,9 +336,9 @@ def place(setup_path):
 
     Returns:
         dict: "holes" and "grip" ({name: {"center_mm", "normal"}} in the instrument frame), "hold"
-        ({"feasible", "grip_force_N", "contact_force_N"}), "cost", "qpos" (arm model), "instrument_quat"
+        (see build's hold), "cost", "qpos" (arm model), "instrument_quat"
         (w, x, y, z; instrument frame -> body frame), "lip_point_mm", "considered" (one entry per scored
-        layout: "holes_mm", "normals", "cost", "holds") and "hand" (load_hand output).
+        layout: "holes_mm", "normals", "cost", "status") and "hand" (load_hand output).
     """
     setup = tomllib.loads(Path(setup_path).read_text())
     problem = build(setup_path)
@@ -335,18 +347,18 @@ def place(setup_path):
         scored = []
         for i, solved in enumerate(pool.map(_solve_in_worker, jobs)):
             scored.append((*solved, jobs[i][1]))
-            print(f"layout {i + 1}/{len(jobs)}: cost {solved[0]:.1f}, {'holds' if solved[1] else 'does not hold'}", flush=True)
-        best = sorted(scored, key=lambda s: (not s[1], s[0]))[:0 if setup["hand"]["fixed_holes_mm"] else setup["search"]["polish"]]
+            print(f"layout {i + 1}/{len(jobs)}: cost {solved[0]:.1f}, {solved[1]}", flush=True)
+        best = sorted(scored, key=lambda s: (STATUSES.index(s[1]), s[0]))[:0 if setup["hand"]["fixed_holes_mm"] else setup["search"]["polish"]]
         polished = list(pool.map(_solve_in_worker, [(x, None, [setup["weights"]]) for _, _, x, _ in best]))
-    for cost, holds, _ in polished:
-        print(f"polished: cost {cost:.1f}, {'holds' if holds else 'does not hold'}", flush=True)
-    cost, holds, x, pinned = min([*scored, *[(*s, None) for s in polished]], key=lambda s: (not s[1], s[0]))
+    for cost, status, _ in polished:
+        print(f"polished: cost {cost:.1f}, {status}", flush=True)
+    cost, _, x, pinned = min([*scored, *[(*s, None) for s in polished]], key=lambda s: (STATUSES.index(s[1]), s[0]))
 
     names, data = problem["names"], problem["data"]
     _, _, targets, target_normals = problem["contact_state"](x, pinned)
     contacts = {n: {"center_mm": t.round(2).tolist(), "normal": nrm.round(4).tolist()} for n, t, nrm in zip(names, targets, target_normals)}
-    considered = [{"holes_mm": holes.round(2).tolist(), "normals": normals.round(4).tolist(), "cost": float(c), "holds": bool(h)}
-                  for c, h, _, (holes, normals) in scored]
+    considered = [{"holes_mm": holes.round(2).tolist(), "normals": normals.round(4).tolist(), "cost": float(c), "status": status}
+                  for c, status, _, (holes, normals) in scored]
     return {"holes": {n: contacts[n] for n in setup["hand"]["holes"]}, "grip": {n: contacts[n] for n in setup["hand"]["grip"]},
             "hold": problem["hold"](x, pinned), "cost": float(cost), "qpos": data.qpos.tolist(),
             "instrument_quat": Rotation.from_rotvec(x[:3]).as_quat(scalar_first=True).tolist(),

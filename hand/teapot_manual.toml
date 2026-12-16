@@ -29,6 +29,7 @@ contact = 3.0
 normal = 3.0
 penetration = 10.0
 mouth = 10.0
+support = 10.0
 comfort = 5.0
 
 [search]

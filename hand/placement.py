@@ -9,7 +9,9 @@ instrument's lip point sits at the lips, and scipy least_squares chooses the ins
 arm and finger joint so that each hole pad sits on its hole, the grip contacts (thumb pad, palm) rest on the
 surface, everything faces the surface, the arm and hand stay out of the instrument, the head and themselves
 (capsules of bodies that are not parent and child), the instrument stays out of the head, the mouthpiece points
-into the mouth, and the joints stay near the saved rest pose. The best few layouts that pass the hold check are
+into the mouth, the supports hold the instrument under every fingering (see hold; in the score, the leftover
+force and torque of a non-negative least-squares fit of the support pushes, where distant supports cost more
+and every newton costs a little), and the joints stay near the saved rest pose. The best few layouts that pass the hold check are
 then let free to slide their holes. Lowest cost among holding poses wins. The hold check asks whether, for
 every fingering of the holes, the supports (thumb, palm and other touching skin, with friction; the lips, only
 along the mouthpiece axis) can balance the instrument's weight plus each covering finger's seal press.
@@ -34,7 +36,7 @@ import numpy as np
 import mujoco
 import mujoco.viewer
 from scipy import ndimage
-from scipy.optimize import least_squares, linprog
+from scipy.optimize import least_squares, linprog, nnls
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
@@ -50,6 +52,8 @@ CAPSULE_POINTS = np.linspace(-1, 1, 5)
 HEAD_SAMPLES = 400                  # instrument surface points kept clear of the head
 GRAVITY_N_PER_KG = 9.81
 SMOOTH_VOXELS = 1.0                 # Gaussian blur of the signed distance, so the solver sees a smooth surface
+SUPPORT_FADE_MM = 10.0              # a support counts less the farther past SKIN_MM it is from the surface, none past this
+SUPPORT_EFFORT = 0.2                # cost of support force relative to unbalanced load, so cradles beat squeezes
 REACH_COMFORT = 0.1                 # comfort weight scale while first pulling the contacts onto the surface
 
 
@@ -172,6 +176,23 @@ def build(setup_path):
         """Sites and their outward skin directions, in the instrument frame."""
         return data.site_xpos[site_ids] * 1000 @ rotation + lip, data.site_xmat[site_ids].reshape(-1, 3, 3)[:, :, 2] @ rotation
 
+    def wrench_columns(points, inward, friction):
+        """Force and torque (about the centre of mass, per 100 mm) of each contact's 4 friction-pyramid edges."""
+        t1 = np.cross(inward, np.where(np.abs(inward[:, :1]) < 0.9, [1.0, 0, 0], [0, 1.0, 0]))
+        t1 /= np.linalg.norm(t1, axis=1, keepdims=True)
+        t2 = np.cross(inward, t1)
+        edges = (inward[:, None] + np.asarray(friction)[:, None, None] * np.stack([t1, -t1, t2, -t2], 1)).reshape(-1, 3)
+        return np.c_[edges, np.cross(np.repeat(points, 4, axis=0) - com, edges) / 100].T
+
+    def fingering_loads(rotation, targets, target_normals):
+        """{"index+middle", ..., "none": force and torque that the instrument's weight and the covering fingers'
+        seal presses put on the instrument}."""
+        presses = -cons["seal_force_N"] * target_normals[:n_holes]
+        torques = np.cross(targets[:n_holes] - com, presses) / 100
+        gravity = rotation.T @ [0, 0, -weight_n]
+        return {"+".join(hand_cfg["holes"][i] for i in pressed) or "none": np.r_[gravity + presses[list(pressed)].sum(0), torques[list(pressed)].sum(0)]
+                for count in range(n_holes, -1, -1) for pressed in combinations(range(n_holes), count)}
+
     def residuals(x, w, pinned):
         pads, pad_normals, targets, target_normals = contact_state(x, pinned)
         rotation = Rotation.from_rotvec(x[:3]).as_matrix()
@@ -191,11 +212,27 @@ def build(setup_path):
         holes = pads[:n_holes]
         crowding = [max(0.0, cons["min_hole_spacing_mm"] - np.linalg.norm(p - q)) for p, q in combinations(holes, 2)]
         outside_allowed = np.maximum(0, allowed_tree.query(targets)[0] - SAMPLE_MM)
+        site_points, site_outward = skin(support_sites, rotation)
+        site_distance, site_normals = signed_distance(site_points), surface_normal(site_points)
+        support_points = np.r_[targets[n_holes:], site_points - site_distance[:, None] * site_normals]
+        support_normals = np.r_[target_normals[n_holes:], site_normals]
+        distance = np.r_[((pads - targets)[n_holes:] * target_normals[n_holes:]).sum(1), site_distance]
+        outward = np.r_[pad_normals[n_holes:], site_outward]
+        closeness = (np.clip((SKIN_MM + SUPPORT_FADE_MM - distance) / SUPPORT_FADE_MM, 0, 1)
+                     * np.clip(-(outward * support_normals).sum(1), 0, 1))
+        near = closeness > 0.01
+        columns = np.c_[wrench_columns(support_points[near], -support_normals[near], np.full(near.sum(), cons["friction"])),
+                        wrench_columns(lip[None], -axis[None], [0.0])]
+        price = SUPPORT_EFFORT / np.r_[np.repeat(closeness[near], 4), np.ones(4)]
+        support = []
+        for load in fingering_loads(rotation, targets, target_normals).values():
+            forces = nnls(np.r_[columns, np.diag(price)], np.r_[-load, np.zeros(len(price))])[0]
+            support += [*(columns @ forces + load), np.linalg.norm(price * forces)]
         return np.concatenate([w["contact"] * (pads - targets).ravel(), w["contact"] * outside_allowed,
                                w["normal"] * (pad_normals + target_normals).ravel(),
                                w["penetration"] * overlap, w["penetration"] * self_overlap, w["penetration"] * head, w["penetration"] * instrument_in_head,
                                w["mouth"] * (rotation @ axis - [-1, 0, 0]), w["contact"] * np.array(crowding),
-                               w["comfort"] * (x[3:] - rest) / (q_hi - q_lo)])
+                               w["support"] * np.array(support), w["comfort"] * (x[3:] - rest) / (q_hi - q_lo)])
 
     def hold(x, pinned):
         """Can the hand hold the instrument still under every fingering?
@@ -218,26 +255,13 @@ def build(setup_path):
         support_names = hand_cfg["grip"] + [model.site(i).name for i in support_sites[touching]] + ["lips"]
         contact_points = np.r_[targets[n_holes:], points[touching] - distance[touching, None] * normals[touching], lip[None]]
         inward = -np.r_[target_normals[n_holes:], normals[touching], axis[None]]
-        friction = [cons["friction"]] * (len(contact_points) - 1) + [0.0]
-        columns = []
-        for p, n, mu in zip(contact_points, inward, friction):
-            t1 = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
-            t1 /= np.linalg.norm(t1)
-            t2 = np.cross(n, t1)
-            for edge in (n + mu * t for t in (t1, -t1, t2, -t2)):
-                columns.append(np.r_[edge, np.cross(p - com, edge) / 100])
-        gravity = rotation.T @ [0, 0, -weight_n]
-        presses = -cons["seal_force_N"] * target_normals[:n_holes]
+        columns = wrench_columns(contact_points, inward, [cons["friction"]] * (len(contact_points) - 1) + [0.0])
         fingerings = {}
-        for count in range(n_holes, -1, -1):
-            for pressed in combinations(range(n_holes), count):
-                load = np.r_[gravity + presses[list(pressed)].sum(0),
-                             sum(np.cross(targets[i] - com, presses[i]) for i in pressed) / 100 if pressed else np.zeros(3)]
-                lp = linprog(np.ones(len(columns)), A_eq=np.array(columns).T, b_eq=-load, bounds=(0, None))
-                forces = lp.x.reshape(-1, 4).sum(1) if lp.status == 0 else np.full(len(contact_points), np.nan)
-                fingerings["+".join(hand_cfg["holes"][i] for i in pressed) or "none"] = {
-                    "feasible": lp.status == 0, "grip_force_N": float(forces.sum()),
-                    "contact_force_N": dict(zip(support_names, forces.round(3).tolist()))}
+        for name, load in fingering_loads(rotation, targets, target_normals).items():
+            lp = linprog(np.ones(columns.shape[1]), A_eq=columns, b_eq=-load, bounds=(0, None))
+            forces = lp.x.reshape(-1, 4).sum(1) if lp.status == 0 else np.full(len(contact_points), np.nan)
+            fingerings[name] = {"feasible": lp.status == 0, "grip_force_N": float(forces.sum()),
+                                "contact_force_N": dict(zip(support_names, forces.round(3).tolist()))}
         return {"feasible": all(f["feasible"] for f in fingerings.values()),
                 "grip_force_N": max(f["grip_force_N"] for f in fingerings.values()), "fingerings": fingerings}
 
@@ -271,7 +295,7 @@ def build(setup_path):
     rest_pads = data.site_xpos[sites[:n_holes]] * 1000
     into_mouth = Rotation.align_vectors([[-1, 0, 0]], [axis])[0]
     rolls = [Rotation.from_rotvec([angle, 0, 0]) * into_mouth for angle in np.linspace(-np.pi, np.pi, 72, endpoint=False)]
-    reach = dict(w, normal=0.0, comfort=w["comfort"] * REACH_COMFORT)
+    reach = dict(w, normal=0.0, support=0.0, comfort=w["comfort"] * REACH_COMFORT)
     layout_jobs = []
     for layout in layouts:
         hole_normals = surface_normal(layout)

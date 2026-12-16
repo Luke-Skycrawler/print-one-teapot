@@ -30,6 +30,7 @@ contact = 3.0                   # per mm of gap between a contact and the surfac
 normal = 3.0                    # per unit of pad-to-surface direction mismatch
 penetration = 10.0              # per mm of hand, forearm or head overlap
 mouth = 10.0                    # per unit of mouthpiece-axis mismatch with the mouth direction
+support = 10.0                  # pull toward poses whose supports hold under every fingering
 comfort = 5.0                   # per full joint range away from the rest pose (arm and hand)
 
 [search]

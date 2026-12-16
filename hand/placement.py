@@ -7,11 +7,12 @@ first; neighbours between min_hole_spacing_mm and max_hole_spacing_mm apart). Ea
 comfiest pose that covers it: the arm hangs from its fixed shoulder (hand_model.write_mjcf(..., "arm")), the
 instrument's lip point sits at the lips, and scipy least_squares chooses the instrument's orientation and every
 arm and finger joint so that each hole pad sits on its hole, the grip contacts (thumb pad, palm) rest on the
-surface, everything faces the surface, the arm and hand stay out of the instrument and the head, the instrument
-stays out of the head, the mouthpiece points into the mouth, and the joints stay near the saved rest pose. The
-best few layouts that pass the hold check are then let free to slide their holes. Lowest cost among holding
-poses wins. The hold check asks whether forces at the hand contacts, inside friction cones, plus a frictionless
-push from the lips along the mouthpiece axis, can balance the instrument's weight. fixed_holes_mm scores one given layout instead.
+surface, everything faces the surface, the arm and hand stay out of the instrument, the head and themselves
+(capsules of bodies that are not parent and child), the instrument stays out of the head, the mouthpiece points
+into the mouth, and the joints stay near the saved rest pose. The best few layouts that pass the hold check are
+then let free to slide their holes. Lowest cost among holding poses wins. The hold check asks whether forces at
+the hand contacts, inside friction cones, plus a frictionless push from the lips along the mouthpiece axis, can
+balance the instrument's weight. fixed_holes_mm scores one given layout instead.
 
 Contacts may land anywhere on the outer surface except near the lip point. A per-sample `allowed` mask is
 where painted constraints will plug in.
@@ -143,6 +144,10 @@ def build(setup_path):
     optional_sites = np.setdiff1d(np.arange(model.nsite), sites)
     capsules = np.where(model.geom_type == mujoco.mjtGeom.mjGEOM_CAPSULE)[0]
     radii = np.repeat(model.geom_size[capsules, 0] * 1000, len(CAPSULE_POINTS))
+    body_of, parent = model.geom_bodyid[capsules], model.body_parentid
+    self_pairs = np.array([(i, k) for i, k in combinations(range(len(capsules)), 2) if body_of[i] != body_of[k]
+                           and parent[body_of[i]] != body_of[k] and parent[body_of[k]] != body_of[i]])
+    self_reach = model.geom_size[capsules[self_pairs], 0].sum(1) * 1000 - SKIN_MM
 
     def pose(x):
         """Set the joints from x; return the instrument rotation (instrument -> body) as a matrix."""
@@ -171,6 +176,14 @@ def build(setup_path):
         axes = data.geom_xmat[capsules].reshape(-1, 3, 3)[:, :, 2]
         body = (data.geom_xpos[capsules, None] * 1000 + CAPSULE_POINTS[None, :, None] * (model.geom_size[capsules, 1, None, None] * 1000) * axes[:, None]).reshape(-1, 3)
         overlap = np.maximum(0, radii - SKIN_MM - signed_distance(body @ rotation + lip))
+        half = axes * model.geom_size[capsules, 1, None] * 1000
+        start, direction = data.geom_xpos[capsules] * 1000 - half, 2 * half
+        p0, d1, q0, d2 = start[self_pairs[:, 0]], direction[self_pairs[:, 0]], start[self_pairs[:, 1]], direction[self_pairs[:, 1]]
+        a, b, e, c, f = ((u * v).sum(1) for u, v in ((d1, d1), (d1, d2), (d2, d2), (d1, p0 - q0), (d2, p0 - q0)))
+        s = np.clip((b * f - c * e) / np.maximum(a * e - b * b, 1e-9), 0, 1)
+        u = np.clip((b * s + f) / e, 0, 1)
+        s = np.clip((b * u - c) / a, 0, 1)
+        self_overlap = np.maximum(0, self_reach - np.linalg.norm(p0 + s[:, None] * d1 - q0 - u[:, None] * d2, axis=1))
         head = np.maximum(0, mouth["head_radius_mm"] + radii - np.linalg.norm(body - head_center, axis=1))
         instrument_in_head = np.maximum(0, mouth["head_radius_mm"] - np.linalg.norm(near_head @ rotation.T - head_center, axis=1))
         holes = pads[:n_holes]
@@ -178,7 +191,7 @@ def build(setup_path):
         outside_allowed = np.maximum(0, allowed_tree.query(targets)[0] - SAMPLE_MM)
         return np.concatenate([w["contact"] * (pads - targets).ravel(), w["contact"] * outside_allowed,
                                w["normal"] * (pad_normals + target_normals).ravel(),
-                               w["penetration"] * overlap, w["penetration"] * head, w["penetration"] * instrument_in_head,
+                               w["penetration"] * overlap, w["penetration"] * self_overlap, w["penetration"] * head, w["penetration"] * instrument_in_head,
                                w["mouth"] * (rotation @ axis - [-1, 0, 0]), w["contact"] * np.array(crowding),
                                w["comfort"] * (x[3:] - rest) / (q_hi - q_lo)])
 

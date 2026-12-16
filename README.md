@@ -621,12 +621,21 @@ phase convention, mesh scaling, and CLI exports.
 ## Hand model
 
 Regenerate the MuJoCo hand models from `hand/hand_left.toml` and `hand/hand_right.toml`, then
-inspect one. The `_free` variant gives the wrist a free joint.
+inspect one. The `_free` variant gives the wrist a free joint; the `_arm` variant hangs the hand on
+the arm from a fixed shoulder.
 
 ```powershell
 .\.venv\Scripts\python.exe hand\hand_model.py
 .\.venv\Scripts\python.exe -m mujoco.viewer --mjcf hand\hand_left.xml
 ```
+
+To pose both arms and hands in front of the head, install `requirements-viewer.txt` and run
+`hand\pose_hands.py`. Click a part to get a move/rotate gizmo at its origin (Ctrl+right-drag pulls,
+Ctrl+left-drag rotates freely; **Mirror** makes the other side copy the joint angles); **Save** or
+Enter writes the arm and finger angles into each TOML's `[rest_pose]` and regenerates the XMLs.
+
+To place finger holes, run `hand\placement.py hand\teapot.toml` (a few minutes). It writes
+`outputs\teapot_placement.json` and `outputs\teapot_placement.xml` and opens the result.
 
 ## Optional: model generation and tests
 

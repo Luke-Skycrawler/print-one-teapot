@@ -36,6 +36,5 @@ support = 10.0                  # pull toward poses whose supports hold under ev
 comfort = 5.0                   # per full joint range away from the rest pose (arm and hand)
 
 [search]
-layouts = 96                    # hole layouts sampled and scored
-polish = 4                      # best holding layouts then let free to slide
+layouts = 96                    # seed hole layouts, one solve each
 seed = 0

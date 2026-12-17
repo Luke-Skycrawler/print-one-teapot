@@ -635,7 +635,7 @@ Ctrl+left-drag rotates freely; **Mirror** makes the other side copy the joint an
 Enter writes the arm and finger angles into each TOML's `[rest_pose]` and regenerates the XMLs.
 
 To place finger holes, run `hand\placement.py hand\teapot.toml` (a few minutes). It writes
-`outputs\teapot_placement.json` and `outputs\teapot_placement.xml` and opens the result.
+`outputs\teapot_placement_v<N>.json` and `.xml` (N counts up from 10 on each run) and opens the result.
 
 ## Optional: model generation and tests
 

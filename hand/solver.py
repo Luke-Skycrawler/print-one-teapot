@@ -15,7 +15,7 @@ Opens on the player (both arms) at the saved rest pose. The panel, top to bottom
   pinned there.
 Solves run in worker processes (placement.start_worker). Finished solves are replayed sped up, one after
 another in the order they finish, never cutting one short; a run with a single solve plays live. The Solves
-list replays any of them, and the winner stays on screen when the replays are done. Every run is saved to
+list replays any of them from its start; a replay holds its end pose, and Show winner goes back to the winner. Every run is saved to
 outputs/solver/<setup>_<time>.json (placement.summarize's dict plus "setup", "hole_fingers", "kind" and each
 considered solve's "path") and can be loaded back from Saved results.
 """
@@ -240,7 +240,7 @@ class Solver:
         self.status = f"Loaded {path.name}"
 
     def replay(self):
-        """Advance the playing solve by `speed` iterates; queue the next one when it is done."""
+        """Advance the playing solve by `speed` iterates; when it is done, hold its end pose or start the next queued one."""
         if self.play is None and self.waiting:
             self.play = [self.waiting.pop(0), 0.0, 0]
         if self.play is None:
@@ -253,8 +253,6 @@ class Solver:
             self.play[2] += 1
             if self.play[2] > HOLD_FRAMES and (self.waiting or self.run is None):
                 self.play = None
-                if not self.waiting and self.result:
-                    self.show_best()
 
     def click_hole(self):
         """In Place holes mode, a click on the instrument puts the selected hole there."""
@@ -428,6 +426,11 @@ class Solver:
             if self.solves:
                 psim.SeparatorText("Solves (click to replay)")
                 _, self.speed = psim.SliderInt("Replay speed (steps per frame)", self.speed, 1, 20)
+                psim.BeginDisabled(self.result is None)
+                if psim.Button("Show winner"):
+                    self.play, self.waiting = None, []
+                    self.show_best()
+                psim.EndDisabled()
                 if psim.BeginListBox("##solves", (-1, 160)):
                     for i, solve in enumerate(self.solves):
                         if psim.Selectable(solve["label"], self.play is not None and self.play[0] == i):

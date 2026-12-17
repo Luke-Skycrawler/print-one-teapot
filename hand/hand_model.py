@@ -6,12 +6,14 @@ inspect with `python -m mujoco.viewer --mjcf hand/hand_left.xml`.
 """
 from pathlib import Path
 import re
+import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
 import numpy as np
 from scipy.spatial.transform import Rotation
 
 FINGERS = ["index", "middle", "ring", "little"]
+SIDES = ("right", "left")
 ARM_JOINTS = ["shoulder_flex", "shoulder_abd", "shoulder_rot", "elbow_flex", "forearm_pron", "wrist_flex", "wrist_dev"]
 LITERATURE_DIP_PIP_RATIO = 2 / 3  # Rijpkema & Girard 1991, "Computer animation of knowledge-based human grasping"
 
@@ -188,6 +190,27 @@ def write_mjcf(hand, path, base):
     ET.SubElement(keyframe, "key", name="rest", qpos=_fmt(rest_qpos))
     ET.indent(root)
     ET.ElementTree(root).write(path, encoding="unicode")
+
+
+def arms_xml(hands):
+    """Arms hanging from their fixed shoulders (side -> load_hand output) as one MJCF string. Every name but the
+    "rest" keyframe's is prefixed "<side>_"; the rest keyframe lists the sides in the given order."""
+    root = None
+    with tempfile.TemporaryDirectory() as tmp:
+        for side, hand in hands.items():
+            write_mjcf(hand, Path(tmp) / f"{side}.xml", "arm")
+            arm = ET.parse(Path(tmp) / f"{side}.xml").getroot()
+            for element in arm.iter():
+                for attr in ("name", "joint1", "joint2"):
+                    if attr in element.attrib and element.tag != "key":
+                        element.set(attr, f"{side}_{element.get(attr)}")
+            if root is None:
+                root, rest = arm, arm.find("keyframe/key")
+            else:
+                root.find("worldbody").extend(arm.find("worldbody").findall("body"))
+                root.find("equality").extend(arm.find("equality"))
+                rest.set("qpos", f"{rest.get('qpos')} {arm.find('keyframe/key').get('qpos')}")
+    return ET.tostring(root, encoding="unicode")
 
 
 def write_models(toml_path):

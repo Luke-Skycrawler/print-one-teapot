@@ -634,7 +634,11 @@ To pose both arms and hands in front of the head, install `requirements-viewer.t
 Ctrl+left-drag rotates freely; **Mirror** makes the other side copy the joint angles); **Save** or
 Enter writes the arm and finger angles into each TOML's `[rest_pose]` and regenerates the XMLs.
 
-To place finger holes, run `hand\placement.py hand\teapot.toml` (a few minutes). It writes
+To place finger holes interactively, run `hand\solver.py`: edit the rest pose, import a setup such as
+`hand\teapot.toml`, assign each hole a note and a finger, then **Find placement** (or click holes onto the
+instrument and **Find pose**). Results are saved in `outputs\solver\` and can be loaded back.
+
+To place finger holes without the UI, run `hand\placement.py hand\teapot.toml` (a few minutes). It writes
 `outputs\teapot_placement_v<N>.json` and `.xml` (N counts up from 10 on each run) and opens the result.
 
 ## Optional: model generation and tests

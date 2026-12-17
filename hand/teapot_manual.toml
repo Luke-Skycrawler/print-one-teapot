@@ -13,10 +13,10 @@ keep_clear_mm = 15.0
 head_radius_mm = 90.0
 
 [hand]
-measurements = "hand_right.toml"
-holes = ["index", "middle", "ring"]
+measurements = { right = "hand_right.toml", left = "hand_left.toml" }
+holes = [{ note = "1", hand = "right", finger = "index" }, { note = "2", hand = "right", finger = "middle" }, { note = "3", hand = "right", finger = "ring" }]
 grip = ["thumb", "palm"]
-fixed_holes_mm = { index = [14.4, 27.6, 32.2], middle = [0.1, 27.2, 35.3], ring = [-15.2, 27.1, 31.9] }   # centres of the front-half holes; index nearest the spout
+fixed_holes_mm = { "1" = [14.4, 27.6, 32.2], "2" = [0.1, 27.2, 35.3], "3" = [-15.2, 27.1, 31.9] }   # centres of the front-half holes; 1 nearest the spout
 
 [constraints]
 min_hole_spacing_mm = 18.0

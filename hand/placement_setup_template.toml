@@ -14,10 +14,10 @@ keep_clear_mm = 15.0            # no hole or hand contact closer than this to th
 head_radius_mm = 90.0           # the head, a sphere this size behind the lips, is kept clear of the hand
 
 [hand]
-measurements = ""               # hand_<side>.toml; its [arm] places the shoulder
-holes = []                      # one hole per finger, e.g. ["index", "middle", "ring"]
+measurements = { right = "hand_right.toml", left = "hand_left.toml" }   # each [arm] places its shoulder
+holes = []                      # in order away from the lip point: { note = "D5", hand = "right" | "left", finger = "index" }
 grip = ["thumb", "palm"]        # other hand contacts that hold the instrument (digit names or "palm")
-fixed_holes_mm = {}             # finger -> [x, y, z]: score an existing hole instead of placing it
+fixed_holes_mm = {}             # note -> [x, y, z]: score an existing layout instead of placing it
 
 [constraints]
 min_hole_spacing_mm = 18.0

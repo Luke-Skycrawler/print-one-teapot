@@ -13,8 +13,8 @@ keep_clear_mm = 15.0
 head_radius_mm = 90.0
 
 [hand]
-measurements = "hand_right.toml"
-holes = ["index", "middle", "ring"]
+measurements = { right = "hand_right.toml", left = "hand_left.toml" }
+holes = [{ note = "1", hand = "right", finger = "index" }, { note = "2", hand = "right", finger = "middle" }, { note = "3", hand = "right", finger = "ring" }]
 grip = ["thumb", "palm"]
 fixed_holes_mm = {}
 

@@ -94,9 +94,9 @@ middle_samples = []
 # Relaxed holding pose: hold the test bottle (or a similar object) loosely, photograph from two sides.
 # Joint angles in degrees, same sign conventions as range_of_motion.
 [rest_pose]
-index = { mcp_flex = [24.9], mcp_abd = [-2.4], pip_flex = [28.9] }
+index = { mcp_flex = [20.4], mcp_abd = [-2.4], pip_flex = [28.9] }
 middle = { mcp_flex = [24.9], mcp_abd = [0.0], pip_flex = [28.9] }
 ring = { mcp_flex = [24.9], mcp_abd = [1.0], pip_flex = [28.9] }
 little = { mcp_flex = [24.9], mcp_abd = [15.1], pip_flex = [28.9] }
-thumb = { cmc_flex = [7.0], cmc_abd = [49.9], mcp_flex = [18.5], ip_flex = [8.5] }
-arm = { shoulder_flex = [45.7], shoulder_abd = [2.7], shoulder_rot = [3.8], elbow_flex = [130.2], forearm_pron = [-7.8], wrist_flex = [0.0], wrist_dev = [0.0] }
+thumb = { cmc_flex = [-8.9], cmc_abd = [2.8], mcp_flex = [-19.8], ip_flex = [22.5] }
+arm = { shoulder_flex = [46.3], shoulder_abd = [9.9], shoulder_rot = [-2.6], elbow_flex = [120.2], forearm_pron = [-3.4], wrist_flex = [-2.2], wrist_dev = [-1.5] }

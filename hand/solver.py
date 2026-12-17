@@ -4,8 +4,10 @@ Usage: python hand/solver.py
 
 Opens on the player (both arms) at the saved rest pose. The panel, top to bottom:
 - Edit rest pose: pose the arms as in pose_hands.py; Save writes hand_<side>.toml, which every later solve uses.
+- Reset pose: stop any replay and show the rest pose. Reset: back to startup, keeping the imported instrument
+  (its default holes, no start, no placed holes, no solves).
 - Import instrument: pick a placement setup TOML (e.g. hand/teapot.toml); it gives the meshes, the mouthpiece
-  and the default holes.
+  and the default holes. Remove instrument takes it away again.
 - Holes: each has a note name, a hand and a finger; add or remove them. Only arms with assigned fingers move.
 - Set start: pose the arms and roll the instrument about its mouthpiece; Find placement then solves from that
   start alone (holes free). Without a start it runs the full seeded search (placement.build's layout_jobs).
@@ -83,17 +85,41 @@ class Solver:
         """Instrument rotation with the mouthpiece into the mouth, rolled `deg` about it."""
         return Rotation.from_euler("x", deg, degrees=True) * Rotation.align_vectors([[-1, 0, 0]], [self.instrument["axis"]])[0]
 
-    def load_setup(self, path, holes):
+    def load_setup(self, path):
         self.setup_path = Path(path)
         self.instrument = placement.load_instrument(self.setup_path)
-        self.holes = [dict(h) for h in holes]
-        self.manual, self.selected_hole, self.start = [None] * len(self.holes), 0, None
         triangles = self.instrument["triangles"]
         self.markers["instrument"] = ps.register_surface_mesh("instrument", triangles.reshape(-1, 3), np.arange(triangles.size // 3).reshape(-1, 3),
                                                               color=(0.7, 0.75, 0.85), transparency=0.8)
-        for name in ("considered", "holes", "seed", "manual"):
+        self.reset()
+
+    def remove_instrument(self):
+        self.markers.pop("instrument").remove()
+        self.setup_path = self.instrument = None
+        self.reset()
+
+    def reset(self):
+        """Back to startup, keeping the imported instrument with its setup's default holes."""
+        setup = tomllib.loads(self.setup_path.read_text()) if self.setup_path else {"hand": {"holes": []}}
+        self.holes = [dict(h) for h in setup["hand"]["holes"]]
+        self.start, self.solves, self.result = None, [], None
+        self.clear_holes()
+        for name in ("considered", "holes", "seed"):
             self.mark(name, [])
-        self.place_instrument(self.rolled(0).as_matrix())
+        self.reset_pose()
+        self.status = ""
+
+    def reset_pose(self):
+        """Stop any replay and put the arms at the rest pose and the instrument unrolled."""
+        self.play, self.waiting, self.roll_deg = None, [], 0.0
+        self.data.qpos[:] = self.rest
+        mujoco.mj_kinematics(self.model, self.data)
+        if self.instrument is not None:
+            self.place_instrument(self.rolled(0).as_matrix())
+
+    def clear_holes(self):
+        self.manual, self.selected_hole = [None] * len(self.holes), 0
+        self.mark("manual", [])
 
     def place_instrument(self, rotation):
         self.rotation = rotation
@@ -199,9 +225,13 @@ class Solver:
     def load_result(self, path):
         saved = json.loads(path.read_text())
         if self.setup_path != Path(saved["setup"]):
-            self.load_setup(saved["setup"], saved["hole_fingers"])
+            self.load_setup(saved["setup"])
         self.holes, self.manual = saved["hole_fingers"], [None] * len(saved["hole_fingers"])
-        self.shown_problem = self.problem_for_holes()
+        problem = self.problem_for_holes()
+        if len(saved["considered"][0]["path"][0]) != len(problem["adr"]) + 3:
+            self.status = f"{path.name} was saved with a different hand model and cannot be shown"
+            return
+        self.shown_problem = problem
         self.solves = [{"label": f"{i + 1}: cost {s['cost']:.1f}, {s['status']}" + ("  (best)" if i == saved["best"] else ""),
                         "path": [np.array(x) for x in s["path"]], "done": True, "seed": s["seed_mm"], "job": i}
                        for i, s in enumerate(saved["considered"])]
@@ -298,6 +328,9 @@ class Solver:
                 self.rest = self.data.qpos.copy()
                 self.leave_mode("Saved the rest pose to hand_right.toml and hand_left.toml")
             psim.SameLine()
+            if psim.Button("Reset pose"):
+                self.reset_pose()
+            psim.SameLine()
             if psim.Button("Cancel"):
                 self.data.qpos[:] = self.rest
                 self.leave_mode("")
@@ -311,6 +344,9 @@ class Solver:
                 self.start = (self.roll_deg, self.data.qpos.copy())
                 self.leave_mode("Start set: Find placement solves from it alone")
             psim.SameLine()
+            if psim.Button("Reset pose"):
+                self.reset_pose()
+            psim.SameLine()
             if psim.Button("Cancel"):
                 self.leave_mode("")
         elif self.mode == "place":
@@ -322,6 +358,9 @@ class Solver:
                     self.selected_hole = i
             if psim.Button("Done"):
                 self.leave_mode("")
+            psim.SameLine()
+            if psim.Button("Clear placed holes"):
+                self.clear_holes()
         else:
             psim.BeginDisabled(busy)
             if psim.Button("Edit rest pose"):
@@ -329,14 +368,23 @@ class Solver:
                 mujoco.mj_kinematics(self.model, self.data)
                 self.mode = "edit"
             psim.SameLine()
+            if psim.Button("Reset pose"):
+                self.reset_pose()
+            psim.SameLine()
+            if psim.Button("Reset"):
+                self.reset()
             if psim.Button("Import instrument"):
                 root = tkinter.Tk()
                 root.withdraw()
                 path = tkinter.filedialog.askopenfilename(initialdir=HERE, filetypes=[("Placement setup", "*.toml")])
                 root.destroy()
                 if path:
-                    self.load_setup(path, tomllib.loads(Path(path).read_text())["hand"]["holes"])
+                    self.load_setup(path)
                     self.status = f"Imported {Path(path).name}"
+            if self.instrument is not None:
+                psim.SameLine()
+                if psim.Button("Remove instrument"):
+                    self.remove_instrument()
             if self.instrument is not None:
                 psim.TextUnformatted(f"Instrument: {self.setup_path.name}")
                 self.holes_panel()
@@ -354,6 +402,10 @@ class Solver:
                 psim.SameLine()
                 if psim.Button("Place holes"):
                     self.mode = "place"
+                if any(p is not None for p in self.manual):
+                    psim.SameLine()
+                    if psim.Button("Clear placed holes"):
+                        self.clear_holes()
                 psim.BeginDisabled(not self.holes)
                 if psim.Button("Find placement"):
                     problem = self.problem_for_holes()
@@ -403,5 +455,7 @@ if __name__ == "__main__":
     ps.set_up_dir("z_up")
     ps.set_front_dir("x_front")
     ps.set_ground_plane_mode("none")
+    ps.set_build_default_gui_panels(False)
+    ps.set_open_imgui_window_for_user_callback(False)
     ps.set_user_callback(Solver().frame)
     ps.show()

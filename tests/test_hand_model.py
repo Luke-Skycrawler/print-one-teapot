@@ -22,7 +22,7 @@ class HandModelTests(unittest.TestCase):
             m = _compile(hand, base)
             d = mujoco.MjData(m)
             mujoco.mj_resetDataKeyframe(m, d, 0)
-            self.assertEqual(m.nq, 20 + extra_qpos)
+            self.assertEqual(m.nq, 21 + extra_qpos)
             pip, dip = (d.joint(f"index_{j}").qpos[0] for j in ("pip_flex", "dip_flex"))
             np.testing.assert_allclose(np.degrees(m.joint("index_pip_flex").range), [-24.4, 99.5], atol=1e-3)
             np.testing.assert_allclose(np.degrees(pip), 28.9, atol=1e-3)

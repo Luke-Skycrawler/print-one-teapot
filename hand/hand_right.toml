@@ -26,7 +26,7 @@ middle_axis_deg = [-3.2]
 ring_axis_deg = [-2.3]
 little_axis_deg = [-14.3]
 thumb_metacarpal_axis_deg = [22.4]        # thumb metacarpal in the same photo
-thumb_metacarpal_elevation_deg = [0.0]   # angle out of the palm plane toward the palm, from a side photo
+thumb_metacarpal_elevation_deg = [15.0]   # angle out of the palm plane toward the palm; literature 15-20 deg until measured
 
 # Segment lengths: knuckle top to knuckle top on the back of the hand, joints bent 90 degrees.
 # Fingers: proximal = MCP->PIP, middle = PIP->DIP, distal = DIP->fingertip.
@@ -76,7 +76,7 @@ index = { mcp_flex = [-7.9, 79.7], mcp_abd = [-19.1, 4.9], pip_flex = [-24.4, 99
 middle = { mcp_flex = [-7.9, 79.7], mcp_abd = [-19.1, 4.9], pip_flex = [-24.4, 99.5], dip_flex = [5.1, 72.4] }
 ring = { mcp_flex = [-7.9, 79.7], mcp_abd = [-19.1, 4.9], pip_flex = [-24.4, 99.5], dip_flex = [5.1, 72.4] }
 little = { mcp_flex = [-7.9, 79.7], mcp_abd = [-19.1, 15.1], pip_flex = [-24.4, 99.5], dip_flex = [5.1, 72.4] }   # mcp_abd max raised to the measured rest spread
-thumb = { cmc_flex = [-8.9, 29.3], cmc_abd = [0.0, 50.0], mcp_flex = [-19.8, 47.1], ip_flex = [-34.0, 81.0] }   # cmc_abd max raised to the rest value (two-view); re-measure
+thumb = { cmc_flex = [-8.9, 29.3], cmc_abd = [0.0, 50.0], cmc_rot = [0.0, 31.0], mcp_flex = [-19.8, 47.1], ip_flex = [-34.0, 81.0] }   # cmc_abd max raised to the rest value (two-view); re-measure. cmc_rot: opposition pronation, Ozawa et al. 2018
 
 # Arm: literature normal values until measured (AAOS; some tables give wrist 60/60 and ulnar deviation 20).
 # At zero the arm hangs straight down, palm facing the thigh, thumb forward. Shoulder flexion raises the arm
@@ -98,5 +98,5 @@ index = { mcp_flex = [20.4], mcp_abd = [-2.4], pip_flex = [28.9] }
 middle = { mcp_flex = [24.9], mcp_abd = [0.0], pip_flex = [28.9] }
 ring = { mcp_flex = [24.9], mcp_abd = [1.0], pip_flex = [28.9] }
 little = { mcp_flex = [24.9], mcp_abd = [15.1], pip_flex = [28.9] }
-thumb = { cmc_flex = [-8.9], cmc_abd = [2.8], mcp_flex = [-19.8], ip_flex = [22.5] }
-arm = { shoulder_flex = [46.3], shoulder_abd = [9.9], shoulder_rot = [-2.6], elbow_flex = [120.2], forearm_pron = [-3.4], wrist_flex = [-2.2], wrist_dev = [-1.5] }
+thumb = { cmc_flex = [-2.0], cmc_abd = [38.6], cmc_rot = [21.0], mcp_flex = [33.1], ip_flex = [15.4] }
+arm = { shoulder_flex = [30.7], shoulder_abd = [11.7], shoulder_rot = [-7.8], elbow_flex = [129.6], forearm_pron = [-12.1], wrist_flex = [7.3], wrist_dev = [-2.1] }

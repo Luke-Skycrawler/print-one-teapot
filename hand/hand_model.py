@@ -163,8 +163,9 @@ def write_mjcf(hand, path, base):
         body = ET.SubElement(wrist, "body", name=f"{name}_proximal", pos=_fmt(base), quat=_fmt(quat))
         flex_axis = [0, 0, -s] if is_thumb else [0, 1, 0]
         if is_thumb:
-            # flex before abd: the metacarpal direction is then azimuth -cmc_flex, elevation cmc_abd
-            joints = [("cmc_flex", [0, 0, -s]), ("cmc_abd", [0, 1, 0])], [("mcp_flex", flex_axis)], [("ip_flex", flex_axis)]
+            # flex, abd, then rot: the metacarpal direction is azimuth -cmc_flex, elevation cmc_abd, and rot spins it
+            # about its own length (pronation turns the pad toward the palm), completing the saddle joint
+            joints = [("cmc_flex", [0, 0, -s]), ("cmc_abd", [0, 1, 0]), ("cmc_rot", [s, 0, 0])], [("mcp_flex", flex_axis)], [("ip_flex", flex_axis)]
         else:
             joints = [("mcp_abd", [0, 0, s]), ("mcp_flex", flex_axis)], [("pip_flex", flex_axis)], [("dip_flex", flex_axis)]
         for k, segment_joints in enumerate(joints):

@@ -83,9 +83,10 @@
         </body>
       </body>
       <geom name="thumb_base" fromto="0 0 0 0.0105 -0.0303 0" size="0.009" />
-      <body name="thumb_proximal" pos="0.0105 -0.0303 0" quat="0.974956 0 0 -0.222399">
+      <body name="thumb_proximal" pos="0.0105 -0.0303 0" quat="0.966615 0.0290289 0.127257 -0.220497">
         <joint name="thumb_cmc_flex" axis="0 0 1" range="-8.9 29.3" />
         <joint name="thumb_cmc_abd" axis="0 1 0" range="0 50" />
+        <joint name="thumb_cmc_rot" axis="-1 0 0" range="0 31" />
         <geom fromto="0 0 0 0.0396667 0 0" size="0.009" />
         <site name="thenar" pos="0.0158667 0 -0.009" zaxis="0 0 -1" size="0.01" />
         <body name="thumb_middle" pos="0.0396667 0 0">
@@ -109,6 +110,6 @@
     <joint joint1="little_dip_flex" joint2="little_pip_flex" polycoef="0 0.762009 0 0 0" />
   </equality>
   <keyframe>
-    <key name="rest" qpos="-0.0418879 0.356047 0.5044 0.384358 0 0.434587 0.5044 0.384358 0.0174533 0.434587 0.5044 0.384358 0.263545 0.434587 0.5044 0.384358 -0.155334 0.0488692 -0.345575 0.392699" />
+    <key name="rest" qpos="-0.0418879 0.356047 0.5044 0.384358 0 0.434587 0.5044 0.384358 0.0174533 0.434587 0.5044 0.384358 0.263545 0.434587 0.5044 0.384358 -0.0349066 0.673697 0.366519 0.577704 0.268781" />
   </keyframe>
 </mujoco>

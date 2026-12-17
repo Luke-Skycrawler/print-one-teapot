@@ -36,7 +36,7 @@ index = { proximal_mm = [], middle_mm = [], distal_mm = [] }
 middle = { proximal_mm = [], middle_mm = [], distal_mm = [] }
 ring = { proximal_mm = [], middle_mm = [], distal_mm = [] }
 little = { proximal_mm = [], middle_mm = [], distal_mm = [] }
-thumb = { proximal_mm = [], middle_mm = [], distal_mm = [] }
+thumb = { proximal_mm = [], middle_mm = [], distal_mm = [] }   # thumb proximal = metacarpal, middle = proximal phalanx
 
 # Calipers at the middle of each segment. thickness = back-to-palm side, width = side to side.
 # Gives collision radii and the pad offset (half the distal thickness).
@@ -75,7 +75,7 @@ index = { mcp_flex = [], mcp_abd = [], pip_flex = [], dip_flex = [] }
 middle = { mcp_flex = [], mcp_abd = [], pip_flex = [], dip_flex = [] }
 ring = { mcp_flex = [], mcp_abd = [], pip_flex = [], dip_flex = [] }
 little = { mcp_flex = [], mcp_abd = [], pip_flex = [], dip_flex = [] }
-thumb = { cmc_flex = [], cmc_abd = [], mcp_flex = [], ip_flex = [] }
+thumb = { cmc_flex = [], cmc_abd = [], cmc_rot = [], mcp_flex = [], ip_flex = [] }   # cmc_rot: spin of the metacarpal, pronation (pad toward palm) positive
 
 # Arm: literature normal values until measured (AAOS; some tables give wrist 60/60 and ulnar deviation 20).
 # At zero the arm hangs straight down, palm facing the thigh, thumb forward. Shoulder flexion raises the arm
@@ -98,5 +98,5 @@ index = { mcp_flex = [], mcp_abd = [], pip_flex = [] }
 middle = { mcp_flex = [], mcp_abd = [], pip_flex = [] }
 ring = { mcp_flex = [], mcp_abd = [], pip_flex = [] }
 little = { mcp_flex = [], mcp_abd = [], pip_flex = [] }
-thumb = { cmc_flex = [], cmc_abd = [], mcp_flex = [], ip_flex = [] }
+thumb = { cmc_flex = [], cmc_abd = [], cmc_rot = [], mcp_flex = [], ip_flex = [] }
 arm = { shoulder_flex = [], shoulder_abd = [], shoulder_rot = [], elbow_flex = [], forearm_pron = [], wrist_flex = [], wrist_dev = [] }
